@@ -356,6 +356,8 @@ Describe 'Test-DacRuleSchema' {
         @{ Name = "entityType 'User'"; Mutate = { param($r) $r['entityMappings'][0]['entityType'] = 'User' } }
         @{ Name = "id 'not-a-guid'"; Mutate = { param($r) $r['id'] = 'not-a-guid' } }
         @{ Name = 'an unknown top-level field'; Mutate = { param($r) $r['author'] = 'someone' } }
+        @{ Name = '11 entity mappings'; Mutate = { param($r) $r['entityMappings'] = @(1..11 | ForEach-Object { New-HostMapping }) } }
+        @{ Name = '4 field mappings in one entity mapping'; Mutate = { param($r) $r['entityMappings'][0]['fieldMappings'] = New-HostFieldMappings -Count 4 } }
         @{ Name = 'suppressionEnabled true with suppressionDuration removed'; Mutate = {
                 param($r)
                 $r['suppressionEnabled'] = $true
