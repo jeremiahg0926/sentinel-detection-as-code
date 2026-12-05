@@ -22,28 +22,28 @@ example `5m`, `1h`, `1d`.
 | `name` | Yes | string, at least 1 character | none (required) | `properties.displayName` | Name shown in Sentinel. |
 | `description` | Yes | string, at least 1 character | none (required) | `properties.description` | What the rule detects and why it matters. |
 | `severity` | Yes | `High`, `Medium`, `Low`, `Informational` | none (required) | `properties.severity` | |
-| `queryFrequency` | Yes | duration | none (required) | `properties.queryFrequency` | How often the query runs. Converted to ISO 8601. |
-| `queryPeriod` | Yes | duration | none (required) | `properties.queryPeriod` | How far back each run looks. Converted to ISO 8601. |
+| `queryFrequency` | Yes | duration | none (required) | `properties.queryFrequency` | How often the query runs. Converted to ISO 8601. Must be `5m` to `14d`. |
+| `queryPeriod` | Yes | duration | none (required) | `properties.queryPeriod` | How far back each run looks. Converted to ISO 8601. Must be `5m` to `14d`, and at least `queryFrequency`. |
 | `triggerOperator` | Yes | `gt`, `lt`, `eq`, `ne` | none (required) | `properties.triggerOperator` | Converted to `GreaterThan`, `LessThan`, `Equal`, `NotEqual`. |
 | `triggerThreshold` | Yes | integer, 0 or more | none (required) | `properties.triggerThreshold` | Compared with the query's result count using `triggerOperator`. |
 | `tactics` | Yes | array of at least 1 unique value: `Reconnaissance`, `ResourceDevelopment`, `InitialAccess`, `Execution`, `Persistence`, `PrivilegeEscalation`, `DefenseEvasion`, `CredentialAccess`, `Discovery`, `LateralMovement`, `Collection`, `Exfiltration`, `CommandAndControl`, `Impact` | none (required) | `properties.tactics` | ARM spelling, no spaces. |
-| `relevantTechniques` | Yes | array of at least 1 unique string, pattern `^T[0-9]{4}(\.[0-9]{3})?$` (e.g. `T1059`, `T1059.001`) | none (required) | `properties.techniques` and `properties.subTechniques` | Split by the converter. |
+| `relevantTechniques` | Yes | array of at least 1 unique string, pattern `^T[0-9]{4}(\.[0-9]{3})?$` (e.g. `T1059`, `T1059.001`) | none (required) | `properties.techniques` | Parent IDs only: the converter removes the sub-technique suffix and duplicates, keeping first-seen order. Sub-techniques stay in the YAML. See [API version](#api-version). |
 | `query` | Yes | string, at least 1 character | none (required) | `properties.query` | The KQL query. Use `query: \|`. |
-| `entityMappings` | Yes | array of at least 1 mapping object | none (required) | `properties.entityMappings` | |
+| `entityMappings` | Yes | array of 1 to 10 mapping objects | none (required) | `properties.entityMappings` | At most 10 mappings. |
 | `entityMappings[].entityType` | Yes, in each mapping | `Account`, `Host`, `IP`, `Process`, `File`, `FileHash`, `RegistryKey`, `RegistryValue`, `URL`, `DNS` | none (required) | `entityMappings[].entityType` | |
-| `entityMappings[].fieldMappings` | Yes, in each mapping | array of at least 1 object | none (required) | `entityMappings[].fieldMappings` | |
-| `entityMappings[].fieldMappings[].identifier` | Yes, in each field mapping | string, at least 1 character | none (required) | `fieldMappings[].identifier` | Entity identifier, such as `FullName` or `HostName`. Not checked against `entityType`. |
+| `entityMappings[].fieldMappings` | Yes, in each mapping | array of 1 to 3 objects | none (required) | `entityMappings[].fieldMappings` | At most 3 field mappings per entity mapping. |
+| `entityMappings[].fieldMappings[].identifier` | Yes, in each field mapping | string, at least 1 character | none (required) | `fieldMappings[].identifier` | Entity identifier, such as `FullName` or `HostName`. Not checked by the schema; the converter checks it against an allowlist for the `entityType` (case-sensitive, best effort; the deploy is the final check). |
 | `entityMappings[].fieldMappings[].columnName` | Yes, in each field mapping | string, at least 1 character | none (required) | `fieldMappings[].columnName` | Query output column that supplies the value. |
 | `enabled` | No | boolean | `true` | `properties.enabled` | Whether the rule is active after deployment. |
 | `version` | No | string, `MAJOR.MINOR.PATCH` (pattern `^[0-9]+\.[0-9]+\.[0-9]+$`) | none | not sent to ARM | Project metadata only. |
 | `suppressionEnabled` | No | boolean | `false` | `properties.suppressionEnabled` | If `true`, `suppressionDuration` is required. |
-| `suppressionDuration` | No (see Notes) | duration | `5h` | `properties.suppressionDuration` | Required when `suppressionEnabled` is `true`. Converted to ISO 8601. Ignored while `suppressionEnabled` is false. |
+| `suppressionDuration` | No (see Notes) | duration | `5h` | `properties.suppressionDuration` | Required when `suppressionEnabled` is `true`. Converted to ISO 8601. Has no effect while `suppressionEnabled` is false, but is always sent to ARM (default `5h`). Must be at most `24h`. |
 | `incidentConfiguration` | No | object | none | `properties.incidentConfiguration` | If omitted, the converter applies the defaults of the fields below. |
 | `incidentConfiguration.createIncident` | No | boolean | `true` | `incidentConfiguration.createIncident` | Whether alerts create incidents. |
 | `incidentConfiguration.groupingConfiguration` | No | object | none | `incidentConfiguration.groupingConfiguration` | How related alerts are grouped into one incident. |
 | `incidentConfiguration.groupingConfiguration.enabled` | No | boolean | `false` | `groupingConfiguration.enabled` | Whether alert grouping is on. |
-| `incidentConfiguration.groupingConfiguration.reopenClosedIncident` | No | boolean | `false` | `groupingConfiguration.reopenClosedIncident` | Whether a matching alert reopens a closed incident. |
-| `incidentConfiguration.groupingConfiguration.lookbackDuration` | No | duration | `5h` | `groupingConfiguration.lookbackDuration` | Time window for grouping. Converted to ISO 8601. Ignored while grouping is off. |
+| `incidentConfiguration.groupingConfiguration.reopenClosedIncident` | No | boolean | `false` | `groupingConfiguration.reopenClosedIncident` | Whether a matching alert reopens a closed incident. Not available when Sentinel is onboarded to the Defender portal, so keep it `false`. |
+| `incidentConfiguration.groupingConfiguration.lookbackDuration` | No | duration | `5h` | `groupingConfiguration.lookbackDuration` | Time window for grouping. Converted to ISO 8601. Has no effect while grouping is off, but is always sent to ARM (default `5h`). No range check (see below). |
 | `incidentConfiguration.groupingConfiguration.matchingMethod` | No | `AllEntities`, `AnyAlert`, `Selected` | `AllEntities` | `groupingConfiguration.matchingMethod` | If `Selected`, `groupByEntities` needs at least one entry. |
 | `incidentConfiguration.groupingConfiguration.groupByEntities` | No (see Notes) | array of unique values from the `entityType` list above | none | `groupingConfiguration.groupByEntities` | Required, with at least 1 entry, when `matchingMethod` is `Selected`. |
 
@@ -52,14 +52,45 @@ The defaults are applied by the converter (issue #21), not by the schema, so eve
 ## What the converter changes
 
 - **Durations** go from the short form to ISO 8601: `5m` becomes `PT5M`, `1h`
-  becomes `PT1H`, `1d` becomes `P1D`. This applies to `queryFrequency`,
+  becomes `PT1H`, `1d` becomes `P1D`. The number is kept as written, not
+  normalised: `60m` stays `PT60M`. This applies to `queryFrequency`,
   `queryPeriod`, `suppressionDuration` and
   `incidentConfiguration.groupingConfiguration.lookbackDuration`.
 - **`triggerOperator`** goes from `gt`, `lt`, `eq`, `ne` to `GreaterThan`,
   `LessThan`, `Equal`, `NotEqual`.
-- **`relevantTechniques`** is split in two: parent IDs (e.g. `T1059`) go to ARM
-  `techniques`, and sub-technique IDs (e.g. `T1059.001`) go to `subTechniques`.
+- **`name`** becomes `properties.displayName`.
+- **`id`** becomes the ARM resource name.
 - **`version`** is not sent to ARM.
+- **`relevantTechniques`** is reduced to parent IDs for ARM `techniques`: the
+  sub-technique suffix is removed (`T1059.001` becomes `T1059`), duplicates are
+  removed, and first-seen order is kept. Sub-techniques stay in the YAML only.
+  See [API version](#api-version).
+- **Defaults** are applied when a key is absent. The converter checks whether
+  the key is there, not its value, so `enabled: false` and
+  `triggerThreshold: 0` are kept. The 8 defaults:
+  - `enabled`: `true`
+  - `suppressionEnabled`: `false`
+  - `suppressionDuration`: `5h`
+  - `incidentConfiguration.createIncident`: `true`
+  - `incidentConfiguration.groupingConfiguration.enabled`: `false`
+  - `incidentConfiguration.groupingConfiguration.reopenClosedIncident`: `false`
+  - `incidentConfiguration.groupingConfiguration.lookbackDuration`: `5h`
+  - `incidentConfiguration.groupingConfiguration.matchingMethod`: `AllEntities`
+- **`incidentConfiguration`** is always written in full, with
+  `createIncident` and all four `groupingConfiguration` fields, even if the YAML
+  leaves it out. `groupByEntities` is written only when the YAML has it.
+- **ARM escaping**: ARM reads a string that starts with `[` and ends with `]` as
+  a template expression. The converter adds one extra `[` to the start of any
+  such string from the YAML (`[Test]` becomes `[[Test]`), and ARM removes it at
+  deploy time, so the value arrives as written.
+
+### API version
+
+Templates pin the stable `Microsoft.SecurityInsights/alertRules` API version
+`2025-09-01`. That version has no `subTechniques` property (it exists only in
+preview versions), so the converter sends parent technique IDs only. Changing
+the API version means changing the techniques mapping too. This decision will
+be recorded as ADR 7 (planned).
 
 ## Rules that depend on other fields
 
@@ -71,12 +102,43 @@ The schema enforces these with `if`/`then`:
 
 ## What the schema does not check
 
-The converter will check these (issue #21):
+The converter checks these. Its rule checks run only once a file passes the
+schema; the file checks run on every file.
 
-- Allowed ranges for durations. The schema only checks the format, so `999d`
-  passes the schema.
-- Whether an `identifier` is valid for its `entityType` (for example, that
-  `HostName` is used with `Host`).
+Rule checks:
+
+- `queryFrequency` and `queryPeriod` must each be between `5m` and `14d`, and
+  `queryPeriod` must be at least `queryFrequency`. The schema only checks the
+  format, so `999d` passes the schema.
+- `suppressionDuration` must be at most `24h` whenever it is present, even
+  while `suppressionEnabled` is false.
+- At most 10 entity mappings, and at most 3 field mappings in each. The schema
+  checks these too; the converter checks them again as a second line of defence.
+- Each `identifier` must be in the converter's allowlist for its `entityType`
+  (for example, `HostName` with `Host`). The match is case-sensitive, so
+  `hostname` fails. The list is best effort, taken from the Sentinel entities
+  reference, so a rule that passes can still fail at deploy time; the deploy is
+  the final check.
+- Each `groupByEntities` value must be an `entityType` mapped in the same rule's
+  `entityMappings`.
+
+File checks:
+
+- Rule IDs must be unique across all files converted together, ignoring case.
+- Output file names (`<file base name>.json`) must be unique across all files
+  converted together, ignoring case, so two `rule.yaml` files in different
+  folders clash.
+- Rule files must use the `.yaml` extension. A `.yml` file found in a searched
+  folder is an error, not skipped. (A file named directly with `-Path` is read
+  whatever its extension.)
+- A file must hold exactly one YAML document. A leading `---` is fine; a second
+  document, or a file with only comments, is an error.
+- Duplicate keys are rejected, at any level.
+- Empty files, and files with only whitespace, are rejected.
+
+`lookbackDuration` has no range check. Microsoft documents no range for it, so
+the converter has nothing to check against; Sentinel rejects a bad value at
+deploy time.
 
 ## Rule IDs
 
@@ -129,3 +191,60 @@ entityMappings:
 
 A complete example that validates against the schema lives at
 `tests/fixtures/valid-rule.yaml`.
+
+## Running the converter
+
+The converter needs PowerShell 7.4 or later and the `powershell-yaml` module.
+It does not install anything itself:
+
+```powershell
+Install-Module powershell-yaml -Scope CurrentUser
+```
+
+Run the examples below from the repo root.
+
+Convert every rule under `detections/` into `build/rules/`:
+
+```powershell
+./scripts/convert-to-arm.ps1
+```
+
+Convert one file, or write somewhere else:
+
+```powershell
+./scripts/convert-to-arm.ps1 -Path tests/fixtures/valid-rule.yaml
+./scripts/convert-to-arm.ps1 -Path detections/execution -OutputPath build/other
+```
+
+`-Path` takes files and folders; folders are searched recursively for `.yaml`
+files. Each rule is written to `<OutputPath>/<file base name>.json`, and the
+output folder is created if it is missing.
+
+Exit codes and output:
+
+- **0**: every rule file was converted, or no rule files were found (so CI
+  stays green before any rules exist).
+- **1**: any problem, or a `-Path` that doesn't exist (prints `Path not
+  found`). Each problem prints as `<file>: <field>: <message>`, for
+  example `detections/execution/x.yaml: queryPeriod: ...`. The field is a
+  dotted path, or `(file)`, `(yaml)` or `(schema)`.
+
+It is all or nothing: if any file has a problem, no files are written. Files
+already in the output folder are never deleted, so a rule you remove leaves its
+old template behind until you delete it.
+
+### Tests
+
+```powershell
+Invoke-Pester -Path scripts/rule-converter.Tests.ps1 -Output Detailed
+```
+
+`tests/fixtures/valid-rule.expected.json` is the golden file: the exact
+expected output for `tests/fixtures/valid-rule.yaml`, compared byte for byte.
+If you change the converter's output on purpose, regenerate it and review the
+diff in the PR:
+
+```powershell
+./scripts/convert-to-arm.ps1 -Path tests/fixtures/valid-rule.yaml
+Copy-Item build/rules/valid-rule.json tests/fixtures/valid-rule.expected.json
+```
