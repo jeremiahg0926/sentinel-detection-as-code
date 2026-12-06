@@ -24,6 +24,9 @@
     "Layout OK: N rule file(s) checked." and exits 0. With no rule files (only
     .gitkeep, or an empty folder) it says so and exits 0.
 
+    In GitHub Actions (GITHUB_ACTIONS is 'true') each problem line is also followed
+    by a GitHub ::error annotation on the file.
+
     Needs PowerShell 7.4 or later and the powershell-yaml module. The script does not
     install anything. The work is done by helpers in rule-layout.ps1.
 
@@ -84,13 +87,11 @@ if ($result.FileCount -eq 0) {
 }
 
 # ---------- Report ----------
-# Problems stay objects until here, so other output formats (such as GitHub
-# ::error annotations) can be added in this one place.
+# Problems stay objects until here. Write-DacProblemReport prints the plain lines,
+# plus GitHub error annotations when running in GitHub Actions.
 $problems = @($result.Problems)
 if ($problems.Count -gt 0) {
-    foreach ($problem in $problems) {
-        Write-Host "$($problem.File): $($problem.Field): $($problem.Message)"
-    }
+    Write-DacProblemReport -Problems $problems -Tool layout -GitHubAnnotations:($env:GITHUB_ACTIONS -eq 'true')
     Write-Host "$($problems.Count) problem(s) found."
     exit 1
 }

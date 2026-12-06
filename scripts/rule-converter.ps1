@@ -14,6 +14,11 @@
     to the entry script. Wrap every call that returns problems in @() so that zero
     problems is an empty array, not $null.
 
+    Write-DacProblemReport prints problem objects for both entry scripts
+    (convert-to-arm.ps1 and test-rule-layout.ps1), optionally as GitHub Actions
+    annotations too. It prints only when called; the entry script decides whether
+    annotations are on, so the helper never reads the environment.
+
     The functions that convert values (ConvertTo-DacIsoDuration,
     Get-DacDurationMinutes) throw only on input the schema has already rejected,
     which means a bug in the caller rather than a rule error.
@@ -821,6 +826,106 @@ function Test-DacDuplicateRule {
     }
 
     return $problems.ToArray()
+}
+
+# ---------- Reporting ----------
+
+# GitHub shows at most this many error annotations per step (50 per job).
+$DacMaxAnnotationsPerStep = 10
+
+function ConvertTo-DacAnnotationData {
+    <#
+    .SYNOPSIS
+        Escapes the message part of a GitHub workflow command (the text after '::').
+
+    .DESCRIPTION
+        Matches escapeData in GitHub's actions/toolkit (packages/core/src/command.ts):
+        '%' -> '%25' first, so existing '%' sequences are not decoded later, then
+        CR -> '%0D' and LF -> '%0A', so a multi-line message stays on one line.
+
+    .EXAMPLE
+        ConvertTo-DacAnnotationData -Value "a`nb"   # a%0Ab
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string] $Value
+    )
+
+    return $Value.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+}
+
+function ConvertTo-DacAnnotationProperty {
+    <#
+    .SYNOPSIS
+        Escapes a property value of a GitHub workflow command, such as file= or title=.
+
+    .DESCRIPTION
+        Matches escapeProperty in GitHub's actions/toolkit: everything
+        ConvertTo-DacAnnotationData does, then ':' -> '%3A' and ',' -> '%2C', because
+        those separate properties from each other and from the message.
+
+    .EXAMPLE
+        ConvertTo-DacAnnotationProperty -Value 'converter: id'   # converter%3A id
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string] $Value
+    )
+
+    return (ConvertTo-DacAnnotationData -Value $Value).Replace(':', '%3A').Replace(',', '%2C')
+}
+
+function Write-DacProblemReport {
+    <#
+    .SYNOPSIS
+        Prints problems as "<File>: <Field>: <Message>" lines, and optionally as GitHub
+        error annotations.
+
+    .DESCRIPTION
+        Every problem prints its plain line, unchanged, so the log is always the full
+        record. With -GitHubAnnotations each plain line is followed by one line:
+
+            ::error file=<File>,title=<Tool>: <Field>::<Message>
+
+        File and title are escaped as properties, Message as data. There is no line=
+        property (line numbers are not tracked), so GitHub puts the note on line 1.
+        When there are more than 10 problems, one ::notice line follows, because
+        GitHub shows at most 10 error annotations per step.
+
+        Does not read $env: the entry script passes -GitHubAnnotations when
+        $env:GITHUB_ACTIONS is 'true'. The count line stays in the entry script.
+
+    .EXAMPLE
+        Write-DacProblemReport -Problems $problems -Tool converter -GitHubAnnotations:($env:GITHUB_ACTIONS -eq 'true')
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Problems,
+        [Parameter(Mandatory)] [ValidateSet('converter', 'layout')] [string] $Tool,
+        [switch] $GitHubAnnotations
+    )
+
+    foreach ($problem in $Problems) {
+        Write-Host "$($problem.File): $($problem.Field): $($problem.Message)"
+        if ($GitHubAnnotations) {
+            $file = ConvertTo-DacAnnotationProperty -Value ([string]$problem.File)
+            $title = ConvertTo-DacAnnotationProperty -Value "$($Tool): $($problem.Field)"
+            $message = ConvertTo-DacAnnotationData -Value ([string]$problem.Message)
+            # Braces so the ':' after the variable names is never read as a scope or drive.
+            Write-Host "::error file=${file},title=${title}::${message}"
+        }
+    }
+
+    if ($GitHubAnnotations -and $Problems.Count -gt $DacMaxAnnotationsPerStep) {
+        $notice = ConvertTo-DacAnnotationData -Value "$($Problems.Count) problems found; GitHub shows at most $DacMaxAnnotationsPerStep as annotations. See the log for all of them."
+        Write-Host "::notice::${notice}"
+    }
 }
 
 function Write-DacUtf8File {

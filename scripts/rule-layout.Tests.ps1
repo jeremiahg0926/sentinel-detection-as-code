@@ -12,6 +12,11 @@
     Problems are checked by exact Field and File. Message text is only checked
     where the rule itself says what the message must tell the user.
 
+    These tests also run in GitHub Actions, so: every child run sets or clears
+    GITHUB_ACTIONS explicitly (Invoke-LayoutScript), and all captured output is
+    defanged by Protect-WorkflowCommand before any assertion, so a failing test can
+    never print a line the runner would treat as a workflow command.
+
     Run: Invoke-Pester ./scripts/rule-layout.Tests.ps1 -Output Detailed
 #>
 
@@ -82,10 +87,42 @@ BeforeAll {
         @($Problems | ForEach-Object { "$($_.File) | $($_.Field)" }) -join "`n"
     }
 
-    # Runs test-rule-layout.ps1 in a child pwsh; returns combined output and exit code.
-    function script:Invoke-LayoutScript([string[]] $Arguments) {
-        $output = & $Pwsh -NoProfile -File $EntryScript @Arguments 2>&1 | Out-String
-        [pscustomobject]@{ Output = $output; ExitCode = $LASTEXITCODE }
+    # Splits captured output into lines and defangs GitHub workflow commands: a line
+    # starting with '::' (after any whitespace) gets '[cmd]' in front. The runner
+    # turns any printed line that starts with '::' into a real command, and Pester
+    # prints actual values when an assertion fails, so tests only ever see and
+    # compare defanged text. The rewrite is one-to-one, so "no line starts with
+    # [cmd]" means "no line started with '::'".
+    function script:Protect-WorkflowCommand([AllowNull()] [object[]] $Text) {
+        @($Text | ForEach-Object { [string]$_ -split '\r?\n' } | ForEach-Object { $_ -replace '\A(\s*)::', '$1[cmd]::' })
+    }
+
+    # Runs test-rule-layout.ps1 in a child pwsh; returns defanged output and exit code.
+    # GITHUB_ACTIONS is always set for the child ($null unsets it), so results are the
+    # same locally and on a GitHub runner, where the parent already has it 'true'.
+    # The parent's value is restored afterwards.
+    function script:Invoke-LayoutScript([string[]] $Arguments, [AllowNull()] $GitHubActions = $null) {
+        $saved = [Environment]::GetEnvironmentVariable('GITHUB_ACTIONS')
+        try {
+            if ($null -eq $GitHubActions) {
+                [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', [NullString]::Value)
+            }
+            else {
+                [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', [string]$GitHubActions)
+            }
+            $raw = & $Pwsh -NoProfile -File $EntryScript @Arguments 2>&1 | Out-String
+            $exitCode = $LASTEXITCODE
+        }
+        finally {
+            if ($null -eq $saved) {
+                [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', [NullString]::Value)
+            }
+            else {
+                [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', $saved)
+            }
+        }
+        $lines = Protect-WorkflowCommand $raw
+        [pscustomobject]@{ Output = ($lines -join "`n"); Lines = $lines; ExitCode = $exitCode }
     }
 
     # A fresh tree for one test, with an empty detections/ folder. Called from each
@@ -456,5 +493,34 @@ Describe 'test-rule-layout.ps1 end to end' {
         $run = Invoke-LayoutScript -Arguments @('-Path', (Join-Path $Tree 'detections'))
         $run.ExitCode | Should -Be 0 -Because $run.Output
         $run.Output | Should -Match 'No rule files found under .*detections'
+    }
+
+    Context 'GitHub annotations' {
+        BeforeEach {
+            Add-RuleFile 'execution/T1059.001-encoded-powershell.yml' | Out-Null
+            Add-RuleFile 'execution/T1059.001-zero-id.yaml' (New-RuleText -Id $ZeroId) | Out-Null
+        }
+
+        It 'adds one error annotation per problem, after its plain line, when GITHUB_ACTIONS is true' {
+            $run = Invoke-LayoutScript -Arguments @('-Path', (Join-Path $Tree 'detections')) -GitHubActions 'true'
+            $run.ExitCode | Should -Be 1
+            $annotations = @($run.Lines | Where-Object { $_.StartsWith('[cmd]') })
+            $annotations.Count | Should -Be 2 -Because $run.Output
+            # The tree is under TestDrive, outside the repo, so file= holds a longer
+            # (escaped) path that ends in detections/...; commas are escaped, so [^,]*.
+            $annotations[0] | Should -MatchExactly '\A\[cmd\]::error file=[^,]*detections/execution/T1059\.001-encoded-powershell\.yml,title=layout%3A \(path\)::only \.gitkeep'
+            $annotations[1] | Should -MatchExactly '\A\[cmd\]::error file=[^,]*detections/execution/T1059\.001-zero-id\.yaml,title=layout%3A id::is the all-zero placeholder GUID'
+            foreach ($annotation in $annotations) {
+                $index = [array]::IndexOf($run.Lines, $annotation)
+                $run.Lines[$index - 1] | Should -Match '\.ya?ml: (\(path\)|id): '
+            }
+        }
+
+        It 'prints no workflow command when GITHUB_ACTIONS is unset' {
+            $run = Invoke-LayoutScript -Arguments @('-Path', (Join-Path $Tree 'detections'))
+            $run.ExitCode | Should -Be 1
+            $run.Output | Should -Match '(?m)^2 problem\(s\) found\.$'
+            @($run.Lines | Where-Object { $_.TrimStart().StartsWith('[cmd]') }).Count | Should -Be 0 -Because $run.Output
+        }
     }
 }
