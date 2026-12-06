@@ -5,6 +5,7 @@
 
 # PowerShell / Pester output
 TestResults/
+test-results/
 *.log
 
 # Bicep build output and generated ARM templates

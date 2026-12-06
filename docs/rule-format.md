@@ -5,8 +5,9 @@ Each detection rule is a YAML file at
 [layout checks](#what-the-schema-does-not-check)), one rule per file. The format
 is defined by [`schemas/detection-rule.schema.json`](../schemas/detection-rule.schema.json),
 and VS Code checks rule files against it as you type (Red Hat YAML extension,
-wired up in [`.vscode/settings.json`](../.vscode/settings.json)). CI will check
-every PR against the same schema (issue #22).
+wired up in [`.vscode/settings.json`](../.vscode/settings.json)). CI checks
+every PR against the same schema: see
+[`.github/workflows/validate.yml`](../.github/workflows/validate.yml).
 
 Each file becomes one `Microsoft.SecurityInsights/alertRules` resource with
 kind `Scheduled`. Unknown keys are rejected at every level.
