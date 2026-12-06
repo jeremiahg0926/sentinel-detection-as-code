@@ -1,11 +1,13 @@
 # Detection rule format
 
 Each detection rule is a YAML file at
-`detections/<tactic>/<TechniqueID>-<slug>.yaml`, one rule per file. The format
+`detections/<tactic-folder>/<TechniqueID>-<slug>.yaml` (see the
+[layout checks](#what-the-schema-does-not-check)), one rule per file. The format
 is defined by [`schemas/detection-rule.schema.json`](../schemas/detection-rule.schema.json),
 and VS Code checks rule files against it as you type (Red Hat YAML extension,
-wired up in [`.vscode/settings.json`](../.vscode/settings.json)). CI will check
-every PR against the same schema (issue #22).
+wired up in [`.vscode/settings.json`](../.vscode/settings.json)). CI checks
+every PR against the same schema: see
+[`.github/workflows/validate.yml`](../.github/workflows/validate.yml).
 
 Each file becomes one `Microsoft.SecurityInsights/alertRules` resource with
 kind `Scheduled`. Unknown keys are rejected at every level.
@@ -102,10 +104,13 @@ The schema enforces these with `if`/`then`:
 
 ## What the schema does not check
 
-The converter checks these. Its rule checks run only once a file passes the
-schema; the file checks run on every file.
+Two scripts check these. The converter (`convert-to-arm.ps1`) runs the rule
+checks and file checks below: its rule checks run only once a file passes the
+schema, and its file checks run on every file. The layout check
+(`test-rule-layout.ps1`) runs the layout checks: where each rule file lives and
+what it is called.
 
-Rule checks:
+Rule checks (converter):
 
 - `queryFrequency` and `queryPeriod` must each be between `5m` and `14d`, and
   `queryPeriod` must be at least `queryFrequency`. The schema only checks the
@@ -122,7 +127,7 @@ Rule checks:
 - Each `groupByEntities` value must be an `entityType` mapped in the same rule's
   `entityMappings`.
 
-File checks:
+File checks (converter):
 
 - Rule IDs must be unique across all files converted together, ignoring case.
 - Output file names (`<file base name>.json`) must be unique across all files
@@ -135,6 +140,46 @@ File checks:
   document, or a file with only comments, is an error.
 - Duplicate keys are rejected, at any level.
 - Empty files, and files with only whitespace, are rejected.
+
+Layout checks (layout check), with the field each problem is reported under:
+
+1. **`(path)`**: under `detections/`, the only files allowed are `.gitkeep`
+   (anywhere) and `*.yaml` with the extension in lowercase. `.yml`, `.YAML`,
+   `.Yaml`, `.json`, `.md`, files with no extension and hidden files are all
+   errors. Names are compared case-sensitively on every OS. A file that is not
+   `*.yaml` gets only this problem; the other checks don't apply to it.
+2. **`(path)`**: a rule file sits exactly one folder deep:
+   `detections/<tactic-folder>/<file>.yaml`. A rule directly in `detections/`,
+   or nested deeper, is an error.
+3. **`(folder)`**: the folder must be one of the 14 tactic folders. They are
+   derived from the schema's `tactics` enum by putting a hyphen before each
+   capital letter after the first and lowercasing: `Execution` → `execution`,
+   `CredentialAccess` → `credential-access`, `CommandAndControl` →
+   `command-and-control`. The match is case-sensitive, so `Execution/` is an
+   error, and the message gives the right name.
+4. **`(filename)`**: the name must match
+   `^(T[0-9]{4}(\.[0-9]{3})?)-([a-z0-9]+(-[a-z0-9]+)*)\.yaml$`, for example
+   `T1059.001-encoded-powershell.yaml`. The slug uses lowercase letters, digits
+   and single hyphens, with no leading, trailing or double hyphens.
+5. **`relevantTechniques`**: must contain the TechniqueID from the filename,
+   exactly. A `T1059.001-...` file needs `T1059.001` in the list (`T1059` alone
+   doesn't count), and a `T1059-...` file needs `T1059`. Skipped when the
+   filename fails check 4.
+6. **`tactics`**: the folder must be the one derived from the **first**
+   tactic in the list. Matching a later tactic is still an error; the message
+   says which folder the file belongs in. Skipped when the file fails check 2
+   or 3, so one misplaced file isn't reported twice.
+7. **`id`**: must not be the all-zero GUID
+   `00000000-0000-0000-0000-000000000000` (test fixtures only), compared
+   ignoring case.
+
+For checks 5 to 7 the layout check reads the YAML with the converter's reader.
+A file it can't read or parse (including an empty file, a duplicate key or more
+than one document) gets one **`(yaml)`** problem, `could not read rule; the
+converter reports the details.`, and checks 5 to 7 are not run on it. Checks 1 to 4
+still are. If `tactics`, `relevantTechniques` or `id` is missing or the wrong
+type, that field gets one problem saying it can't be checked. The layout check
+does not run the JSON Schema; the converter does.
 
 `lookbackDuration` has no range check. Microsoft documents no range for it, so
 the converter has nothing to check against; Sentinel rejects a bad value at
@@ -164,7 +209,7 @@ it deploys a duplicate rule instead of updating the existing one.
 ## Skeleton rule
 
 Every required field, with placeholder values. Replace the all-zero `id` with a
-new GUID.
+new GUID; the layout check rejects the all-zero `id` under `detections/`.
 
 ```yaml
 id: 00000000-0000-0000-0000-000000000000
@@ -248,3 +293,54 @@ diff in the PR:
 ./scripts/convert-to-arm.ps1 -Path tests/fixtures/valid-rule.yaml
 Copy-Item build/rules/valid-rule.json tests/fixtures/valid-rule.expected.json
 ```
+
+## Running the layout check
+
+The layout check runs the [layout checks](#what-the-schema-does-not-check) on
+every file under `detections/`. Like the converter, it needs PowerShell 7.4 or
+later and the `powershell-yaml` module. Run it from the repo root:
+
+```powershell
+./scripts/test-rule-layout.ps1
+```
+
+`-Path` (a folder, default `detections`) and `-SchemaPath` (default
+`schemas/detection-rule.schema.json`) can be changed. The tactic folders come
+from the schema's `tactics` enum.
+
+Exit codes and output:
+
+- **0**: `Layout OK: N rule file(s) checked.`, or `No rule files found under
+  detections` when the folder is empty or holds only `.gitkeep`.
+- **1**: any problem, or a `-Path` that doesn't exist (`Path not found:
+  <path>`) or isn't a folder. Every problem in every file is printed, one per
+  line as `<file>: <field>: <message>`, with the file as a repo-relative path
+  using forward slashes. A final line gives the count.
+
+Example:
+
+```text
+detections/execution/T1059.001-encoded-powershell.yaml: relevantTechniques: does not contain 'T1059.001' from the filename (exact match; a parent or sub-technique does not count).
+detections/execution/T1059.001-encoded-powershell.yaml: tactics: first tactic is 'Persistence', so the file belongs in detections/persistence/, not detections/execution/.
+detections/execution/T1059.001-encoded-powershell.yaml: id: is the all-zero placeholder GUID, which is for test fixtures only. Generate one with [guid]::NewGuid().
+detections/execution/T1059.001-encoded_ps.yml: (path): only .gitkeep and *.yaml rule files (lowercase extension) are allowed under detections/.
+detections/misc/T1059.001-encoded-powershell.yaml: (folder): 'misc' is not a known tactic folder. Allowed: reconnaissance, resource-development, initial-access, execution, persistence, privilege-escalation, defense-evasion, credential-access, discovery, lateral-movement, collection, exfiltration, command-and-control, impact.
+5 problem(s) found.
+```
+
+### Tests
+
+```powershell
+Invoke-Pester -Path scripts/rule-layout.Tests.ps1 -Output Detailed
+```
+
+The tests build small `detections/` trees in Pester's `TestDrive` and never
+touch the real folder.
+
+## In GitHub Actions
+
+When `GITHUB_ACTIONS` is `true`, both scripts also print each problem as a
+GitHub error annotation, so it shows on the file in the PR's "Files changed"
+tab. Annotations land on line 1 of the file, because the scripts don't track
+line numbers. GitHub shows at most 10 annotations per step, so the log is the
+full list. Outside GitHub Actions the output is unchanged.
