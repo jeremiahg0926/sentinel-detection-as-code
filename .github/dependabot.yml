@@ -1,0 +1,19 @@
+# Keeps the GitHub Actions in .github/workflows up to date. Actions are pinned by
+# commit SHA (see validate.yml); Dependabot updates the SHA and the version comment.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"            # means .github/workflows for this ecosystem
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "America/New_York"
+    cooldown:
+      default-days: 7         # wait a week after a release before proposing it
+    groups:
+      github-actions:         # one PR for all action updates, not one per action
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore"
+      include: "scope"        # gives "chore(deps): ..." (Conventional Commits)
