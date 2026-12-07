@@ -17,7 +17,7 @@ relevantTechniques:
   - T1059.001
 query: |
   SecurityEvent
-  | where ( EventID == 4688 
+  | where EventID == 4688 
   | project Computer, Account, NewProcessName
 entityMappings:
   - entityType: Host
