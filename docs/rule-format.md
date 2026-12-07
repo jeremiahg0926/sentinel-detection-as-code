@@ -341,6 +341,9 @@ touch the real folder.
 
 When `GITHUB_ACTIONS` is `true`, both scripts also print each problem as a
 GitHub error annotation, so it shows on the file in the PR's "Files changed"
-tab. Annotations land on line 1 of the file, because the scripts don't track
-line numbers. GitHub shows at most 10 annotations per step, so the log is the
-full list. Outside GitHub Actions the output is unchanged.
+tab. The scripts don't track line numbers yet, so every annotation is placed
+on line 1 of the file. For a new rule file, line 1 is always in the diff, so
+the note shows inline. For an edited file where line 1 isn't part of the diff,
+the note may only appear in the workflow run summary and the Checks tab.
+GitHub shows at most 10 annotations per step, so the log is the full list.
+Outside GitHub Actions the output is unchanged.

@@ -891,10 +891,10 @@ function Write-DacProblemReport {
         Every problem prints its plain line, unchanged, so the log is always the full
         record. With -GitHubAnnotations each plain line is followed by one line:
 
-            ::error file=<File>,title=<Tool>: <Field>::<Message>
+            ::error file=<File>,line=1,title=<Tool>: <Field>::<Message>
 
-        File and title are escaped as properties, Message as data. There is no line=
-        property (line numbers are not tracked), so GitHub puts the note on line 1.
+        File and title are escaped as properties, Message as data. line= is always 1,
+        because field line numbers are not tracked yet.
         When there are more than 10 problems, one ::notice line follows, because
         GitHub shows at most 10 error annotations per step.
 
@@ -917,8 +917,10 @@ function Write-DacProblemReport {
             $file = ConvertTo-DacAnnotationProperty -Value ([string]$problem.File)
             $title = ConvertTo-DacAnnotationProperty -Value "$($Tool): $($problem.Field)"
             $message = ConvertTo-DacAnnotationData -Value ([string]$problem.Message)
+            # GitHub puts an annotation without line= on line 0, where it can't show in the
+            # diff. We don't track field lines yet, so we use line 1.
             # Braces so the ':' after the variable names is never read as a scope or drive.
-            Write-Host "::error file=${file},title=${title}::${message}"
+            Write-Host "::error file=${file},line=1,title=${title}::${message}"
         }
     }
 

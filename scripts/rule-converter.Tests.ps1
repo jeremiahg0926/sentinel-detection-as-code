@@ -710,9 +710,9 @@ Describe 'Write-DacProblemReport' {
         $lines = Get-ReportLines -Problems $problems -On
         ($lines -join "`n") | Should -BeExactly (@(
                 "detections/execution/a,b.yaml: entityMappings[0].fieldMappings[0].identifier: 'x' is unknown: use a, b."
-                "[cmd]::error file=detections/execution/a%2Cb.yaml,title=converter%3A entityMappings[0].fieldMappings[0].identifier::'x' is unknown: use a, b."
+                "[cmd]::error file=detections/execution/a%2Cb.yaml,line=1,title=converter%3A entityMappings[0].fieldMappings[0].identifier::'x' is unknown: use a, b."
                 'detections/execution/c.yaml: (schema): 100% wrong'
-                '[cmd]::error file=detections/execution/c.yaml,title=converter%3A (schema)::100%25 wrong'
+                '[cmd]::error file=detections/execution/c.yaml,line=1,title=converter%3A (schema)::100%25 wrong'
             ) -join "`n")
     }
 
@@ -720,7 +720,19 @@ Describe 'Write-DacProblemReport' {
         $problem = New-DacProblem -File 'x.yaml' -Field '(yaml)' -Message "first`r`nsecond"
         $annotations = @(Get-ReportLines -Problems @($problem) -On | Where-Object { $_.StartsWith('[cmd]') })
         $annotations.Count | Should -Be 1
-        $annotations[0] | Should -BeExactly '[cmd]::error file=x.yaml,title=converter%3A (yaml)::first%0D%0Asecond'
+        $annotations[0] | Should -BeExactly '[cmd]::error file=x.yaml,line=1,title=converter%3A (yaml)::first%0D%0Asecond'
+    }
+
+    It 'sets the line property to exactly line=1 (not missing, not 0)' {
+        # GitHub puts an annotation without line= on line 0, where it can't show in the diff.
+        $problem = New-DacProblem -File 'x.yaml' -Field 'id' -Message 'm'
+        $annotation = @(Get-ReportLines -Problems @($problem) -On | Where-Object { $_.StartsWith('[cmd]') })[0]
+        # Properties sit between '::error ' and the next '::'; commas inside values are escaped.
+        # -cmatch, not Should -Match, so $Matches is set in this scope.
+        $annotation -cmatch '\A\[cmd\]::error (?<props>[^:]*)::' | Should -BeTrue -Because $annotation
+        $lineProps = @($Matches['props'].Split(',') | Where-Object { $_.StartsWith('line=') })
+        $lineProps.Count | Should -Be 1
+        $lineProps[0] | Should -BeExactly 'line=1'
     }
 
     It 'adds exactly one notice, last, for 11 problems' {
@@ -820,7 +832,7 @@ Describe 'convert-to-arm.ps1 end to end' {
             $run.ExitCode | Should -Be 1
             $annotations = @($run.Lines | Where-Object { $_.StartsWith('[cmd]') })
             $annotations.Count | Should -Be 1 -Because $run.Output
-            $annotations[0] | Should -BeLikeExactly '[[]cmd]::error file=tests/fixtures/invalid-host-identifier.yaml,title=converter%3A entityMappings[[]0].fieldMappings[[]0].identifier::*'
+            $annotations[0] | Should -BeLikeExactly '[[]cmd]::error file=tests/fixtures/invalid-host-identifier.yaml,line=1,title=converter%3A entityMappings[[]0].fieldMappings[[]0].identifier::*'
             # The plain line comes straight before it.
             $index = [array]::IndexOf($run.Lines, $annotations[0])
             $run.Lines[$index - 1].StartsWith($HostIdentifierPlain) | Should -BeTrue

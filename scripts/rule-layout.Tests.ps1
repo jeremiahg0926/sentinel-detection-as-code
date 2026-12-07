@@ -508,8 +508,8 @@ Describe 'test-rule-layout.ps1 end to end' {
             $annotations.Count | Should -Be 2 -Because $run.Output
             # The tree is under TestDrive, outside the repo, so file= holds a longer
             # (escaped) path that ends in detections/...; commas are escaped, so [^,]*.
-            $annotations[0] | Should -MatchExactly '\A\[cmd\]::error file=[^,]*detections/execution/T1059\.001-encoded-powershell\.yml,title=layout%3A \(path\)::only \.gitkeep'
-            $annotations[1] | Should -MatchExactly '\A\[cmd\]::error file=[^,]*detections/execution/T1059\.001-zero-id\.yaml,title=layout%3A id::is the all-zero placeholder GUID'
+            $annotations[0] | Should -MatchExactly '\A\[cmd\]::error file=[^,]*detections/execution/T1059\.001-encoded-powershell\.yml,line=1,title=layout%3A \(path\)::only \.gitkeep'
+            $annotations[1] | Should -MatchExactly '\A\[cmd\]::error file=[^,]*detections/execution/T1059\.001-zero-id\.yaml,line=1,title=layout%3A id::is the all-zero placeholder GUID'
             foreach ($annotation in $annotations) {
                 $index = [array]::IndexOf($run.Lines, $annotation)
                 $run.Lines[$index - 1] | Should -Match '\.ya?ml: (\(path\)|id): '
