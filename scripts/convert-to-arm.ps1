@@ -15,6 +15,9 @@
     Otherwise each rule is written to <OutputPath>/<rule base name>.json and the
     script exits 0. Existing files in the output folder are never deleted.
 
+    In GitHub Actions (GITHUB_ACTIONS is 'true') each problem line is also followed
+    by a GitHub ::error annotation on the file.
+
     Rule files must use the .yaml extension. A *.yml file found in a searched folder
     is reported as a problem rather than skipped.
 
@@ -106,9 +109,7 @@ $problems = @(
 
 # ---------- All or nothing ----------
 if ($problems.Count -gt 0) {
-    foreach ($problem in $problems) {
-        Write-Host "$($problem.File): $($problem.Field): $($problem.Message)"
-    }
+    Write-DacProblemReport -Problems $problems -Tool converter -GitHubAnnotations:($env:GITHUB_ACTIONS -eq 'true')
     Write-Host "$($problems.Count) problem(s) found; no files written."
     exit 1
 }

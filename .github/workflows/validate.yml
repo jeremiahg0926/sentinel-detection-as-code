@@ -1,0 +1,261 @@
+# Validates every PR to main on a fresh Linux runner: rule layout, rule conversion,
+# all Pester tests, and Bicep build + lint. Any failure turns the PR red.
+# Steps 5-8 (the checks) all run even if one of them fails, so one run shows every
+# problem; none of them run if setup failed.
+name: validate
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    # Becomes the required status check; keep the name exactly "validate".
+    name: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      POWERSHELL_TELEMETRY_OPTOUT: 1
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Show tool versions
+        run: |
+          $os = (Get-Content -LiteralPath /etc/os-release | Where-Object { $_ -like 'PRETTY_NAME=*' }) -replace '^PRETTY_NAME=', '' -replace '"', ''
+          Write-Host "OS: $os"
+          Write-Host "PowerShell: $($PSVersionTable.PSVersion)"
+          git --version
+          $v = $PSVersionTable.PSVersion
+          if ($v.Major -lt 7 -or ($v.Major -eq 7 -and $v.Minor -lt 4)) {
+              Write-Host "::error::PowerShell 7.4 or later is required; found $v."
+              exit 1
+          }
+          exit 0
+
+      - name: Install PowerShell modules
+        id: modules
+        # Install-PSResource ships with PowerShell 7.4+, treats a bare -Version as an
+        # exact version, and -TrustRepository skips the prompt for this call only.
+        run: |
+          $modules = [ordered]@{
+              'powershell-yaml' = '0.4.12'
+              'Pester'          = '6.2.0'
+          }
+          foreach ($name in $modules.Keys) {
+              Install-PSResource -Name $name -Version $modules[$name] -Repository PSGallery -Scope CurrentUser -TrustRepository -ErrorAction Stop
+          }
+          $missing = 0
+          foreach ($name in $modules.Keys) {
+              $found = @(Get-Module -ListAvailable -Name $name | Where-Object { $_.Version -eq [version]$modules[$name] })
+              if ($found.Count -eq 0) {
+                  Write-Host "::error::$name $($modules[$name]) is not available after install."
+                  $missing++
+              }
+              else {
+                  Write-Host "$name $($modules[$name]): $($found[0].ModuleBase)"
+              }
+          }
+          if ($missing -gt 0) { exit 1 }
+          exit 0
+
+      - name: Install Bicep
+        id: bicep
+        # Our own pinned, hash-checked Bicep; never the image's or Azure CLI's.
+        env:
+          BICEP_VERSION: v0.49.2
+          # SHA-256 of bicep-linux-x64, from the release asset's digest.
+          BICEP_SHA256: 0ab9de90c2493f206f8281bae74f9ee2d5ed3605548dab1adf41fef185e1f7c5
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $bin = Join-Path $env:RUNNER_TEMP 'bin'
+          New-Item -ItemType Directory -Path $bin -Force | Out-Null
+          $download = Join-Path $env:RUNNER_TEMP 'bicep-linux-x64'
+          Invoke-WebRequest -Uri "https://github.com/Azure/bicep/releases/download/$env:BICEP_VERSION/bicep-linux-x64" -OutFile $download
+          $actual = (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:BICEP_SHA256) {
+              Write-Host "::error::bicep-linux-x64 SHA-256 mismatch: expected $env:BICEP_SHA256, got $actual."
+              exit 1
+          }
+          $bicep = Join-Path $bin 'bicep'
+          Move-Item -LiteralPath $download -Destination $bicep -Force
+          chmod +x $bicep
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & $bicep --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Takes effect from the next step.
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $bin
+          exit 0
+
+      - name: Layout check
+        if: ${{ !cancelled() && steps.modules.outcome == 'success' }}
+        run: ./scripts/test-rule-layout.ps1
+
+      - name: Convert rules
+        id: convert
+        if: ${{ !cancelled() && steps.modules.outcome == 'success' }}
+        run: ./scripts/convert-to-arm.ps1
+
+      - name: Pester tests
+        id: pester
+        if: ${{ !cancelled() && steps.modules.outcome == 'success' }}
+        run: |
+          Import-Module Pester -RequiredVersion 6.2.0 -ErrorAction Stop
+          New-Item -ItemType Directory -Path test-results -Force | Out-Null
+
+          $config = New-PesterConfiguration
+          $config.Run.Path = './scripts'
+          # Not Run.Exit: it would exit inside Invoke-Pester and skip the summary below.
+          $config.Run.Exit = $false
+          $config.Run.PassThru = $true
+          $config.Output.Verbosity = 'Detailed'
+          $config.TestResult.Enabled = $true
+          $config.TestResult.OutputFormat = 'NUnitXml'
+          $config.TestResult.OutputPath = 'test-results/pester.xml'
+
+          # Stop workflow commands while tests run, so nothing a test prints becomes an
+          # annotation or any other command. Resume in finally.
+          $token = [guid]::NewGuid().ToString('N')
+          Write-Host "::stop-commands::${token}"
+          try {
+              $result = Invoke-Pester -Configuration $config
+          }
+          finally {
+              Write-Host "::${token}::"
+          }
+
+          if ($null -eq $result) {
+              Write-Host '::error::Invoke-Pester returned no result.'
+              exit 1
+          }
+
+          $summary = [System.Collections.Generic.List[string]]::new()
+          $summary.Add('### Pester tests')
+          $summary.Add('')
+          $summary.Add('| Passed | Failed | Skipped | Total |')
+          $summary.Add('|---:|---:|---:|---:|')
+          $summary.Add("| $($result.PassedCount) | $($result.FailedCount) | $($result.SkippedCount) | $($result.TotalCount) |")
+          if ($result.FailedCount -gt 0) {
+              $summary.Add('')
+              $summary.Add('**Failed tests:**')
+              foreach ($test in $result.Failed) { $summary.Add("- $($test.ExpandedPath)") }
+          }
+          if ($result.FailedContainersCount -gt 0) {
+              $summary.Add('')
+              $summary.Add('**Test files that failed to run:**')
+              foreach ($container in $result.FailedContainers) { $summary.Add("- $($container.Item)") }
+          }
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $summary
+
+          # Explicit exit: child processes in the tests leave $LASTEXITCODE set, and the
+          # pwsh step would otherwise exit with it.
+          if ($result.Result -ne 'Passed') { exit 1 }
+          exit 0
+
+      - name: Bicep build and lint
+        if: ${{ !cancelled() && steps.modules.outcome == 'success' && steps.bicep.outcome == 'success' }}
+        env:
+          # PLACEHOLDERS, not secrets: infra/lab/main.bicepparam reads these with
+          # readEnvironmentVariable() and has no defaults (on purpose), so build-params
+          # needs them to compile. The compiled output is discarded, never printed.
+          # 192.0.2.10 is in TEST-NET-1, a documentation-only range.
+          DAC_ALLOWED_IP: 192.0.2.10
+          DAC_ADMIN_PASSWORD: ci-placeholder-not-a-secret
+        run: |
+          $expected = Join-Path $env:RUNNER_TEMP 'bin' 'bicep'
+          $bicep = (Get-Command bicep -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+          if ($bicep -ne $expected) {
+              Write-Host "::error::bicep resolves to $bicep, not the pinned copy at $expected."
+              exit 1
+          }
+
+          $root = (Get-Location).Path
+          function Get-InfraFile([string] $Extension) {
+              $paths = [string[]]@(Get-ChildItem -LiteralPath infra -Recurse -File |
+                  Where-Object { $_.Extension -ceq $Extension } |
+                  ForEach-Object { [System.IO.Path]::GetRelativePath($root, $_.FullName) })
+              [System.Array]::Sort($paths, [System.StringComparer]::Ordinal)
+              $paths
+          }
+
+          $failures = 0
+          foreach ($file in (Get-InfraFile '.bicep')) {
+              Write-Host "build: $file"
+              & $bicep build $file --stdout > $null
+              if ($LASTEXITCODE -ne 0) { $failures++; Write-Host "  build failed (exit $LASTEXITCODE)" }
+
+              Write-Host "lint:  $file"
+              $sarifText = (& $bicep lint $file --diagnostics-format sarif) -join "`n"
+              $lintExit = $LASTEXITCODE
+              try {
+                  $sarif = $sarifText | ConvertFrom-Json -ErrorAction Stop
+              }
+              catch {
+                  Write-Host "  could not read lint SARIF output: $($_.Exception.Message)"
+                  $failures++
+                  continue
+              }
+              $counted = 0
+              foreach ($run in @($sarif.runs)) {
+                  foreach ($diag in @($run.results)) {
+                      # SARIF: a result without "level" is a warning. Bicep omits it for
+                      # linter warnings and sets "error" for errors.
+                      $level = if ($diag.PSObject.Properties['level']) { [string]$diag.level } else { 'warning' }
+                      $line = @($diag.locations | ForEach-Object { $_.physicalLocation.region.startLine })[0]
+                      Write-Host "  ${file}:${line}: $level $($diag.ruleId): $($diag.message.text)"
+                      if ($level -in 'error', 'warning') { $counted++ }
+                  }
+              }
+              if ($counted -gt 0 -or $lintExit -ne 0) {
+                  $failures++
+                  Write-Host "  lint: $counted warning(s)/error(s), exit $lintExit"
+              }
+          }
+
+          foreach ($file in (Get-InfraFile '.bicepparam')) {
+              Write-Host "build-params: $file"
+              # Compiled parameters (which include the placeholders) are discarded.
+              # Diagnostics go to stderr and stay in the log.
+              & $bicep build-params $file --stdout > $null
+              if ($LASTEXITCODE -ne 0) { $failures++; Write-Host "  build-params failed (exit $LASTEXITCODE)" }
+          }
+
+          if ($failures -gt 0) {
+              Write-Host "::error::Bicep build/lint: $failures failure(s); see the log above."
+              exit 1
+          }
+          Write-Host 'Bicep build and lint OK.'
+          exit 0
+
+      - name: Upload rule templates
+        if: ${{ !cancelled() && steps.convert.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rule-templates
+          path: build/rules/
+          retention-days: 7
+          # No rules exist yet: the converter then writes nothing and build/rules/ is
+          # never created, which is not a failure.
+          if-no-files-found: ignore
+
+      - name: Upload test results
+        if: ${{ !cancelled() && (steps.pester.outcome == 'success' || steps.pester.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          path: test-results/
+          retention-days: 7

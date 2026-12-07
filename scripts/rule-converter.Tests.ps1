@@ -13,6 +13,11 @@
     schema failures are checked by Field '(schema)' only, never by message text. The
     converter's own checks are checked by exact Field and one stable keyword.
 
+    These tests also run in GitHub Actions, so: every child run sets or clears
+    GITHUB_ACTIONS explicitly (Invoke-Converter), and all captured output is
+    defanged by Protect-WorkflowCommand before any assertion, so a failing test can
+    never print a line the runner would treat as a workflow command.
+
     Run: Invoke-Pester ./scripts/rule-converter.Tests.ps1 -Output Detailed
 #>
 
@@ -60,10 +65,42 @@ BeforeAll {
         $path
     }
 
-    # Runs convert-to-arm.ps1 in a child pwsh; returns combined output and exit code.
-    function script:Invoke-Converter([string[]] $Arguments) {
-        $output = & $Pwsh -NoProfile -File $EntryScript @Arguments 2>&1 | Out-String
-        [pscustomobject]@{ Output = $output; ExitCode = $LASTEXITCODE }
+    # Splits captured output into lines and defangs GitHub workflow commands: a line
+    # starting with '::' (after any whitespace) gets '[cmd]' in front. The runner
+    # turns any printed line that starts with '::' into a real command, and Pester
+    # prints actual values when an assertion fails, so tests only ever see and
+    # compare defanged text. The rewrite is one-to-one, so "no line starts with
+    # [cmd]" means "no line started with '::'".
+    function script:Protect-WorkflowCommand([AllowNull()] [object[]] $Text) {
+        @($Text | ForEach-Object { [string]$_ -split '\r?\n' } | ForEach-Object { $_ -replace '\A(\s*)::', '$1[cmd]::' })
+    }
+
+    # Runs convert-to-arm.ps1 in a child pwsh; returns defanged output and exit code.
+    # GITHUB_ACTIONS is always set for the child ($null unsets it), so results are the
+    # same locally and on a GitHub runner, where the parent already has it 'true'.
+    # The parent's value is restored afterwards.
+    function script:Invoke-Converter([string[]] $Arguments, [AllowNull()] $GitHubActions = $null) {
+        $saved = [Environment]::GetEnvironmentVariable('GITHUB_ACTIONS')
+        try {
+            if ($null -eq $GitHubActions) {
+                [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', [NullString]::Value)
+            }
+            else {
+                [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', [string]$GitHubActions)
+            }
+            $raw = & $Pwsh -NoProfile -File $EntryScript @Arguments 2>&1 | Out-String
+            $exitCode = $LASTEXITCODE
+        }
+        finally {
+            if ($null -eq $saved) {
+                [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', [NullString]::Value)
+            }
+            else {
+                [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', $saved)
+            }
+        }
+        $lines = Protect-WorkflowCommand $raw
+        [pscustomobject]@{ Output = ($lines -join "`n"); Lines = $lines; ExitCode = $exitCode }
     }
 }
 
@@ -605,7 +642,120 @@ Describe 'Write-DacUtf8File' {
 }
 
 # ======================================================================
-# 6. End to end
+# 6. Reporting and GitHub annotations
+# ======================================================================
+# Expected annotation lines are written defanged ('[cmd]::...'), never raw.
+
+Describe 'ConvertTo-DacAnnotationData' {
+    It 'escapes <Name>' -ForEach @(
+        @{ Name = 'percent'; In = 'a%b'; Out = 'a%25b' }
+        @{ Name = 'CR'; In = "a`rb"; Out = 'a%0Db' }
+        @{ Name = 'LF'; In = "a`nb"; Out = 'a%0Ab' }
+        @{ Name = 'CRLF'; In = "a`r`nb"; Out = 'a%0D%0Ab' }
+    ) {
+        ConvertTo-DacAnnotationData -Value $In | Should -BeExactly $Out
+    }
+
+    It 'escapes percent first: %0A becomes %250A' {
+        ConvertTo-DacAnnotationData -Value '%0A' | Should -BeExactly '%250A'
+    }
+
+    It 'leaves colon and comma unchanged' {
+        ConvertTo-DacAnnotationData -Value 'a: b, c' | Should -BeExactly 'a: b, c'
+    }
+}
+
+Describe 'ConvertTo-DacAnnotationProperty' {
+    It 'escapes <Name>' -ForEach @(
+        @{ Name = 'percent'; In = 'a%b'; Out = 'a%25b' }
+        @{ Name = 'CR'; In = "a`rb"; Out = 'a%0Db' }
+        @{ Name = 'LF'; In = "a`nb"; Out = 'a%0Ab' }
+        @{ Name = 'colon'; In = 'a:b'; Out = 'a%3Ab' }
+        @{ Name = 'comma'; In = 'a,b'; Out = 'a%2Cb' }
+    ) {
+        ConvertTo-DacAnnotationProperty -Value $In | Should -BeExactly $Out
+    }
+
+    It 'escapes percent first: %0A becomes %250A' {
+        ConvertTo-DacAnnotationProperty -Value '%0A' | Should -BeExactly '%250A'
+    }
+}
+
+Describe 'Write-DacProblemReport' {
+    BeforeAll {
+        function script:New-TestProblems([int] $Count) {
+            @(for ($i = 1; $i -le $Count; $i++) {
+                    New-DacProblem -File "detections/execution/r$i.yaml" -Field 'id' -Message "message $i"
+                })
+        }
+
+        # 6>&1 captures Write-Host (information stream) and keeps it off the console.
+        function script:Get-ReportLines([object[]] $Problems, [switch] $On) {
+            Protect-WorkflowCommand @(Write-DacProblemReport -Problems $Problems -Tool converter -GitHubAnnotations:$On 6>&1)
+        }
+    }
+
+    It 'switch off: prints only the plain lines, even for 11 problems' {
+        $lines = Get-ReportLines -Problems (New-TestProblems 11)
+        $expected = @(1..11 | ForEach-Object { "detections/execution/r$($_).yaml: id: message $_" })
+        ($lines -join "`n") | Should -BeExactly ($expected -join "`n")
+        @($lines | Where-Object { $_.StartsWith('[cmd]') }).Count | Should -Be 0
+    }
+
+    It 'switch on: follows each plain line with its escaped error line, in order' {
+        $problems = @(
+            New-DacProblem -File 'detections/execution/a,b.yaml' -Field 'entityMappings[0].fieldMappings[0].identifier' -Message "'x' is unknown: use a, b."
+            New-DacProblem -File 'detections/execution/c.yaml' -Field '(schema)' -Message '100% wrong'
+        )
+        $lines = Get-ReportLines -Problems $problems -On
+        ($lines -join "`n") | Should -BeExactly (@(
+                "detections/execution/a,b.yaml: entityMappings[0].fieldMappings[0].identifier: 'x' is unknown: use a, b."
+                "[cmd]::error file=detections/execution/a%2Cb.yaml,line=1,title=converter%3A entityMappings[0].fieldMappings[0].identifier::'x' is unknown: use a, b."
+                'detections/execution/c.yaml: (schema): 100% wrong'
+                '[cmd]::error file=detections/execution/c.yaml,line=1,title=converter%3A (schema)::100%25 wrong'
+            ) -join "`n")
+    }
+
+    It 'gives a multi-line message exactly one annotation line' {
+        $problem = New-DacProblem -File 'x.yaml' -Field '(yaml)' -Message "first`r`nsecond"
+        $annotations = @(Get-ReportLines -Problems @($problem) -On | Where-Object { $_.StartsWith('[cmd]') })
+        $annotations.Count | Should -Be 1
+        $annotations[0] | Should -BeExactly '[cmd]::error file=x.yaml,line=1,title=converter%3A (yaml)::first%0D%0Asecond'
+    }
+
+    It 'sets the line property to exactly line=1 (not missing, not 0)' {
+        # GitHub puts an annotation without line= on line 0, where it can't show in the diff.
+        $problem = New-DacProblem -File 'x.yaml' -Field 'id' -Message 'm'
+        $annotation = @(Get-ReportLines -Problems @($problem) -On | Where-Object { $_.StartsWith('[cmd]') })[0]
+        # Properties sit between '::error ' and the next '::'; commas inside values are escaped.
+        # -cmatch, not Should -Match, so $Matches is set in this scope.
+        $annotation -cmatch '\A\[cmd\]::error (?<props>[^:]*)::' | Should -BeTrue -Because $annotation
+        $lineProps = @($Matches['props'].Split(',') | Where-Object { $_.StartsWith('line=') })
+        $lineProps.Count | Should -Be 1
+        $lineProps[0] | Should -BeExactly 'line=1'
+    }
+
+    It 'adds exactly one notice, last, for 11 problems' {
+        $lines = Get-ReportLines -Problems (New-TestProblems 11) -On
+        @($lines | Where-Object { $_.StartsWith('[cmd]::error ') }).Count | Should -Be 11
+        $notices = @($lines | Where-Object { $_.StartsWith('[cmd]::notice') })
+        $notices.Count | Should -Be 1
+        $lines[-1] | Should -BeExactly '[cmd]::notice::11 problems found; GitHub shows at most 10 as annotations. See the log for all of them.'
+    }
+
+    It 'adds no notice for exactly 10 problems' {
+        $lines = Get-ReportLines -Problems (New-TestProblems 10) -On
+        @($lines | Where-Object { $_.StartsWith('[cmd]::error ') }).Count | Should -Be 10
+        @($lines | Where-Object { $_.StartsWith('[cmd]::notice') }).Count | Should -Be 0
+    }
+
+    It 'prints nothing for no problems' {
+        @(Get-ReportLines -Problems @() -On).Count | Should -Be 0
+    }
+}
+
+# ======================================================================
+# 7. End to end
 # ======================================================================
 
 Describe 'convert-to-arm.ps1 end to end' {
@@ -669,5 +819,30 @@ Describe 'convert-to-arm.ps1 end to end' {
         $run.ExitCode | Should -Be 1
         $run.Output | Should -Match '\.yaml extension'
         $run.Output | Should -Not -Match 'No rule files found'
+    }
+
+    Context 'GitHub annotations' {
+        BeforeAll {
+            $script:HostIdentifierArgs = @('-Path', (Join-Path $FixtureDir 'invalid-host-identifier.yaml'))
+            $script:HostIdentifierPlain = 'tests/fixtures/invalid-host-identifier.yaml: entityMappings[0].fieldMappings[0].identifier: '
+        }
+
+        It 'adds an error annotation with file and title when GITHUB_ACTIONS is true' {
+            $run = Invoke-Converter -Arguments ($HostIdentifierArgs + @('-OutputPath', (Join-Path $TestDrive 'e2e-gha-on'))) -GitHubActions 'true'
+            $run.ExitCode | Should -Be 1
+            $annotations = @($run.Lines | Where-Object { $_.StartsWith('[cmd]') })
+            $annotations.Count | Should -Be 1 -Because $run.Output
+            $annotations[0] | Should -BeLikeExactly '[[]cmd]::error file=tests/fixtures/invalid-host-identifier.yaml,line=1,title=converter%3A entityMappings[[]0].fieldMappings[[]0].identifier::*'
+            # The plain line comes straight before it.
+            $index = [array]::IndexOf($run.Lines, $annotations[0])
+            $run.Lines[$index - 1].StartsWith($HostIdentifierPlain) | Should -BeTrue
+        }
+
+        It 'prints no workflow command when GITHUB_ACTIONS is unset' {
+            $run = Invoke-Converter -Arguments ($HostIdentifierArgs + @('-OutputPath', (Join-Path $TestDrive 'e2e-gha-off')))
+            $run.ExitCode | Should -Be 1
+            @($run.Lines | Where-Object { $_.StartsWith($HostIdentifierPlain) }).Count | Should -Be 1
+            @($run.Lines | Where-Object { $_.TrimStart().StartsWith('[cmd]') }).Count | Should -Be 0 -Because $run.Output
+        }
     }
 }
