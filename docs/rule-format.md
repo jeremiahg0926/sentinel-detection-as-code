@@ -6,7 +6,7 @@ Each detection rule is a YAML file at
 is defined by [`schemas/detection-rule.schema.json`](../schemas/detection-rule.schema.json),
 and VS Code checks rule files against it as you type (Red Hat YAML extension,
 wired up in [`.vscode/settings.json`](../.vscode/settings.json)). CI checks
-every PR against the same schema: see
+every PR against the same schema, and checks each rule's KQL syntax: see
 [`.github/workflows/validate.yml`](../.github/workflows/validate.yml).
 
 Each file becomes one `Microsoft.SecurityInsights/alertRules` resource with
@@ -104,11 +104,13 @@ The schema enforces these with `if`/`then`:
 
 ## What the schema does not check
 
-Two scripts check these. The converter (`convert-to-arm.ps1`) runs the rule
+Three scripts check these. The converter (`convert-to-arm.ps1`) runs the rule
 checks and file checks below: its rule checks run only once a file passes the
 schema, and its file checks run on every file. The layout check
 (`test-rule-layout.ps1`) runs the layout checks: where each rule file lives and
-what it is called.
+what it is called. The KQL check (`test-rule-kql.ps1`) parses each rule's
+`query`; the schema only checks that it is a non-empty string. See
+[Running the KQL check](#running-the-kql-check).
 
 Rule checks (converter):
 
@@ -337,12 +339,135 @@ Invoke-Pester -Path scripts/rule-layout.Tests.ps1 -Output Detailed
 The tests build small `detections/` trees in Pester's `TestDrive` and never
 touch the real folder.
 
+## Running the KQL check
+
+The KQL check parses each rule's `query` with Microsoft's KQL parser
+(`Kusto.Language`, from the `Microsoft.Azure.Kusto.Language` NuGet package). It
+needs PowerShell 7.4 or later and the `powershell-yaml` module. Run the commands
+from the repo root.
+
+Install the parser once (and again after a version bump):
+
+```powershell
+./scripts/install-kusto-language.ps1
+```
+
+It downloads the pinned package from nuget.org, checks the package's SHA-256
+before opening it, copies out only `lib/net6.0/Kusto.Language.dll`, checks that
+file's SHA-256 too, and puts it at
+`build/tools/kusto-language/<version>/Kusto.Language.dll` (`build/` is
+git-ignored). If the DLL is already there with the right hash it says so and
+does nothing. If it is there with the wrong hash it is deleted and installed
+again. On Windows that fails while another PowerShell session has the DLL
+loaded; close the other PowerShell windows and rerun. Installing does not need
+`powershell-yaml`.
+
+Then run the check:
+
+```powershell
+./scripts/test-rule-kql.ps1
+```
+
+`-Path` takes files and folders, default `detections`. The parser is loaded
+first, and its SHA-256 checked, before any rule file is looked at, so a missing
+or wrong parser fails the check even when there are no rules.
+
+What it catches, one problem per rule at most, checked in this order:
+
+1. `query` missing, empty, whitespace only, or not a string.
+2. A management command such as `.show tables` instead of a query.
+3. Syntax errors: unbalanced brackets, an unknown operator such as `wheere`,
+   a missing expression, an unclosed string.
+4. A query that doesn't end with an expression that returns results: it ends
+   with a `let` statement, or holds only comments. A trailing `;` or a trailing
+   comment is fine.
+
+What it doesn't catch: it checks syntax only and knows nothing about your
+workspace, so it does not check table, column or function names, types, or
+logic. `SecurityEvent | project NewProcesName` (misspelt column) passes, and so
+does a query that is only a scalar such as `1 + 1`. Those are left to
+Sentinel's own validation at deploy time and to the attack test.
+
+Reading the line and column: they count from the first line of the query
+itself, not from the top of the YAML file. Line 1 is the first line under
+`query: |`, and column 1 is its first character after the indentation. Only the
+first error (by position) is shown; if there are more, the message ends with
+`, and N more`. Later errors are often knock-on effects of the first, so fix it
+and rerun.
+
+Exit codes and output:
+
+- **0**: `KQL OK: N rule file(s) checked.`, or `No rule files found under
+  detections`.
+- **1**: any problem; the parser missing, wrong or not loadable (the message
+  says what to run); the `powershell-yaml` module missing; or a `-Path` that
+  doesn't exist. Every problem in every file is printed as `<file>: <field>:
+  <message>`, then a count. Query problems use the field `query`. A file that
+  can't be read or parsed gets the same `(file)` or `(yaml)` problem as in the
+  converter.
+
+Example:
+
+```text
+detections/execution/T1059.001-encoded-powershell.yaml: query: line 2, column 3: Query operator expected. (KS176), and 1 more
+detections/execution/T1059.003-cmd-spawn.yaml: query: query does not end with an expression that returns results (its last statement is a let statement)
+2 problem(s) found.
+```
+
+Folders are searched for `*.yaml`, as in the converter. A file named directly
+with `-Path` is checked whatever its extension. `.yml` files in a folder are
+not reported here; the converter and the layout check do that.
+
+### Updating the parser
+
+The version and its two hashes live together in the constants block at the top
+of `scripts/rule-kql.ps1`: `$DacKustoPackageVersion`, `$DacKustoPackageSha256`
+(the `.nupkg`) and `$DacKustoDllSha256` (`lib/net6.0/Kusto.Language.dll` inside
+it). Nothing else repeats them: the workflow only runs the install script, and
+the install path is built from the version. To move to a new version by hand:
+
+1. Download the new `.nupkg` from
+   `https://api.nuget.org/v3-flatcontainer/microsoft.azure.kusto.language/<version>/microsoft.azure.kusto.language.<version>.nupkg`.
+2. Compare it with the hash nuget.org publishes: find the version's catalog
+   entry through the V3 service index (`https://api.nuget.org/v3/index.json`,
+   then `RegistrationsBaseUrl`, then the version's `catalogEntry`). Its
+   `packageHash` is base64 and `packageHashAlgorithm` is `SHA512`. Compute the
+   file's SHA-512, convert it to base64 and check they are equal. Stop if they
+   differ.
+3. Unpack it and check that `lib/net6.0/Kusto.Language.dll` still exists. On
+   Windows, run `Get-AuthenticodeSignature` on it: the status must be `Valid`
+   and the signer `O=Microsoft Corporation`. Stop if not.
+4. Only then put the new version, the `.nupkg` SHA-256 and the DLL SHA-256 in
+   `rule-kql.ps1`, and change all three together.
+5. Run `./scripts/install-kusto-language.ps1` and the tests below. Error
+   messages, codes or positions can change between parser versions, so tests
+   that pin an exact message may need updating; check that each change makes
+   sense before accepting it.
+
+### Tests
+
+Install the parser first. The tests that need the parser fail with a message
+telling you to install it; they are never skipped.
+
+```powershell
+./scripts/install-kusto-language.ps1
+Invoke-Pester -Path scripts/rule-kql.Tests.ps1 -Output Detailed
+```
+
+The queries the tests use are in `tests/fixtures/kql/`. The installer tests
+never touch the network; they build small fake packages in `TestDrive`. The end
+to end tests run the check in child processes on rules built from
+`tests/fixtures/valid-rule.yaml`. The tests load the parser into the Pester
+session, so on Windows the DLL stays locked until that PowerShell window is
+closed.
+
 ## In GitHub Actions
 
-When `GITHUB_ACTIONS` is `true`, both scripts also print each problem as a
+When `GITHUB_ACTIONS` is `true`, all three scripts also print each problem as a
 GitHub error annotation, so it shows on the file in the PR's "Files changed"
-tab. The scripts don't track line numbers yet, so every annotation is placed
-on line 1 of the file. For a new rule file, line 1 is always in the diff, so
+tab. The scripts don't track line numbers in the file yet, so every annotation
+is placed on line 1 of the file. A KQL problem gives its line and column inside
+the query in the message instead. For a new rule file, line 1 is always in the diff, so
 the note shows inline. For an edited file where line 1 isn't part of the diff,
 the note may only appear in the workflow run summary and the Checks tab.
 GitHub shows at most 10 annotations per step, so the log is the full list.

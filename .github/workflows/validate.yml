@@ -1,7 +1,8 @@
 # Validates every PR to main on a fresh Linux runner: rule layout, rule conversion,
-# all Pester tests, and Bicep build + lint. Any failure turns the PR red.
-# Steps 5-8 (the checks) all run even if one of them fails, so one run shows every
-# problem; none of them run if setup failed.
+# KQL syntax, all Pester tests, and Bicep build + lint. Any failure turns the PR red.
+# The checks all run even if one of them fails, so one run shows every problem.
+# Each needs the PowerShell modules; the KQL check also needs the KQL parser, and
+# the Bicep check also needs Bicep.
 name: validate
 
 on:
@@ -101,6 +102,14 @@ jobs:
           Add-Content -LiteralPath $env:GITHUB_PATH -Value $bin
           exit 0
 
+      - name: Install KQL parser
+        id: kql-parser
+        # Our own pinned, hash-checked Kusto.Language.dll, put in build/tools/. The
+        # version and SHA-256 values live in scripts/rule-kql.ps1, not here.
+        run: |
+          ./scripts/install-kusto-language.ps1
+          exit $LASTEXITCODE
+
       - name: Layout check
         if: ${{ !cancelled() && steps.modules.outcome == 'success' }}
         run: ./scripts/test-rule-layout.ps1
@@ -109,6 +118,13 @@ jobs:
         id: convert
         if: ${{ !cancelled() && steps.modules.outcome == 'success' }}
         run: ./scripts/convert-to-arm.ps1
+
+      - name: KQL syntax check
+        # A separate step: GitHub shows at most 10 annotations per step.
+        if: ${{ !cancelled() && steps.modules.outcome == 'success' && steps.kql-parser.outcome == 'success' }}
+        run: |
+          ./scripts/test-rule-kql.ps1
+          exit $LASTEXITCODE
 
       - name: Pester tests
         id: pester

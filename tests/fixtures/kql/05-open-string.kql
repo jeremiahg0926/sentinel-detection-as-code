@@ -1,0 +1,4 @@
+SecurityEvent
+| where EventID == 4688
+| where NewProcessName contains "powershell.exe
+| project Computer, Account, NewProcessName
