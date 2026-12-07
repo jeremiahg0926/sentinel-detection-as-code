@@ -1,0 +1,4 @@
+SecurityEvent
+| where EventID == 4688
+| project Computer, Account, NewProcessName
+// last line is a comment

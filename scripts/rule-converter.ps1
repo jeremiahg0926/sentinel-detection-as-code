@@ -14,10 +14,10 @@
     to the entry script. Wrap every call that returns problems in @() so that zero
     problems is an empty array, not $null.
 
-    Write-DacProblemReport prints problem objects for both entry scripts
-    (convert-to-arm.ps1 and test-rule-layout.ps1), optionally as GitHub Actions
-    annotations too. It prints only when called; the entry script decides whether
-    annotations are on, so the helper never reads the environment.
+    Write-DacProblemReport prints problem objects for all three entry scripts
+    (convert-to-arm.ps1, test-rule-layout.ps1 and test-rule-kql.ps1), optionally as
+    GitHub Actions annotations too. It prints only when called; the entry script
+    decides whether annotations are on, so the helper never reads the environment.
 
     The functions that convert values (ConvertTo-DacIsoDuration,
     Get-DacDurationMinutes) throw only on input the schema has already rejected,
@@ -907,7 +907,7 @@ function Write-DacProblemReport {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Problems,
-        [Parameter(Mandatory)] [ValidateSet('converter', 'layout')] [string] $Tool,
+        [Parameter(Mandatory)] [ValidateSet('converter', 'layout', 'kql')] [string] $Tool,
         [switch] $GitHubAnnotations
     )
 

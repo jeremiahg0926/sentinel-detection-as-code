@@ -1,8 +1,8 @@
 #Requires -Version 7.4
 <#
 .SYNOPSIS
-    Helpers for install-kusto-language.ps1: install the pinned, hash-checked
-    Kusto.Language parser that the KQL syntax check uses.
+    Helpers for install-kusto-language.ps1 and test-rule-kql.ps1: install the pinned,
+    hash-checked Kusto.Language parser, load it, and check rule queries with it.
 
 .DESCRIPTION
     Dot-source this file; do not run it directly. Loading it only defines constants
@@ -13,15 +13,30 @@
         build/tools/kusto-language/<version>/Kusto.Language.dll
     It is taken from lib/net6.0/ of the Microsoft.Azure.Kusto.Language package on
     nuget.org. Both the package and the DLL must match the SHA-256 values pinned
-    below; the package hash is checked before the package is opened. This file never
-    loads the DLL.
+    below; the package hash is checked before the package is opened. Installing
+    never loads the DLL.
 
-    Install errors are not thrown to the caller. Install-DacKustoLanguage returns a
-    result object (Status, InstallPath, Messages, Error) and leaves printing and exit
-    codes to the entry script.
+    Import-DacKustoLanguage loads the installed DLL, only after checking its SHA-256,
+    and then checks that the loaded Kusto.Language types really come from a file
+    with that hash.
+
+    Test-DacKqlQuery checks one query text: syntax only, no schema. It finds
+    syntax errors, management commands and queries that return no results. It
+    does not know table or column names.
+
+    Errors are not thrown to the caller. Install-DacKustoLanguage and
+    Import-DacKustoLanguage return result objects; Test-DacKqlQuery returns problem
+    objects (File, Field, Message). Printing and exit codes are left to the entry
+    scripts.
+
+    This file dot-sources rule-converter.ps1 for New-DacProblem, so all tools build
+    problems the same way. Loading rule-converter.ps1 only defines functions, so the
+    installer still works without the powershell-yaml module.
 
     StrictMode and ErrorActionPreference are set by the entry script, not here.
 #>
+
+. (Join-Path $PSScriptRoot 'rule-converter.ps1')
 
 # ---------- Constants ----------
 # The one place the parser version and its hashes live. Change all four together.
@@ -323,5 +338,207 @@ function Install-DacKustoLanguage {
         if (Test-Path -LiteralPath $tempDir) {
             Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
         }
+    }
+}
+
+# ---------- Load ----------
+
+function Import-DacKustoLanguage {
+    <#
+    .SYNOPSIS
+        Loads the installed Kusto.Language.dll, only if its SHA-256 is the pinned one.
+
+    .DESCRIPTION
+        1. The DLL must exist at the install path; otherwise fail and name the install
+           command.
+        2. Its SHA-256 must be the pinned one; otherwise fail, with expected and actual
+           hash, and name the install command. Add-Type is not called in either case.
+        3. Add-Type -Path loads it.
+        4. The file the loaded Kusto.Language.KustoCode type really came from must
+           also have the pinned SHA-256. A session can already hold another copy
+           (for example a different version loaded earlier), and .NET will not load a
+           second one. Hashes are compared rather than paths, because one file can be
+           reached by paths that differ in case or through links. If it does not
+           match, or the assembly has no file, fail and say to open a new PowerShell
+           window.
+
+        Never fails silently and never skips.
+
+        -DllSha256 exists for the tests; the entry script uses the default.
+
+    .OUTPUTS
+        [pscustomobject] with Loaded ($true or $false) and Error (message, or $null).
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)] [string] $RepoRoot,
+
+        [string] $DllSha256 = $DacKustoDllSha256
+    )
+
+    $path = Get-DacKustoInstallPath -RepoRoot $RepoRoot
+    $label = [System.IO.Path]::GetRelativePath($RepoRoot, $path).Replace('\', '/')
+    $expected = $DllSha256.ToUpperInvariant()
+    $install = 'Run ./scripts/install-kusto-language.ps1'
+    $newSession = 'Open a new PowerShell window and rerun.'
+    $fail = { param([string] $Message) [pscustomobject]@{ Loaded = $false; Error = $Message } }
+
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        return (& $fail "Kusto.Language parser not found at $label. $install to install it.")
+    }
+    $actual = Get-DacFileSha256 -Path $path
+    if ($actual -cne $expected) {
+        return (& $fail "Kusto.Language parser at $label has the wrong SHA-256 (expected $expected, actual $actual). $install to replace it.")
+    }
+
+    try {
+        Add-Type -Path $path -ErrorAction Stop
+    }
+    catch {
+        return (& $fail "Could not load the Kusto.Language parser from ${label}: $($_.Exception.Message) $newSession")
+    }
+
+    $type = 'Kusto.Language.KustoCode' -as [type]
+    if ($null -eq $type) {
+        return (& $fail "Kusto.Language.KustoCode is not available after loading $label. $newSession")
+    }
+    $location = $type.Assembly.Location
+    if ([string]::IsNullOrEmpty($location) -or -not (Test-Path -LiteralPath $location -PathType Leaf)) {
+        return (& $fail "The Kusto.Language assembly loaded in this session has no file, so its SHA-256 cannot be checked. $newSession")
+    }
+    $loaded = Get-DacFileSha256 -Path $location
+    if ($loaded -cne $expected) {
+        return (& $fail "The Kusto.Language assembly loaded in this session (from $location) has SHA-256 $loaded, not the pinned $expected. $newSession")
+    }
+
+    return [pscustomobject]@{ Loaded = $true; Error = $null }
+}
+
+# ---------- Check ----------
+
+# Plain names for statements that can end a query but return nothing.
+$DacKqlStatementNames = @{
+    'LetStatement'             = 'a let statement'
+    'SetOptionStatement'       = 'a set statement'
+    'QueryParametersStatement' = 'a declare query_parameters statement'
+    'AliasStatement'           = 'an alias statement'
+    'PatternStatement'         = 'a declare pattern statement'
+    'RestrictStatement'        = 'a restrict statement'
+}
+
+function Test-DacKqlQuery {
+    <#
+    .SYNOPSIS
+        Checks one rule query with the Kusto.Language parser. Returns at most one
+        problem (field 'query'), or nothing.
+
+    .DESCRIPTION
+        Checks, in order, stopping at the first that fails:
+          1. the query is a string and not empty or whitespace only
+          2. it is a query, not a management command such as .show tables
+          3. it has no syntax errors. The earliest error by position is reported as
+             "line L, column C: <message> (<code>)", plus ", and N more" when there
+             are others. Line and column are 1-based within the query text, not the
+             rule file. If the position cannot be resolved it is left out.
+          4. its last statement is an expression that returns results, not a let (or
+             other) statement, and not only comments
+
+        Syntax only: tables, columns and functions are not checked, so a misspelt
+        column name passes.
+
+        Needs Import-DacKustoLanguage to have succeeded first. Wrap the call in @().
+
+    .EXAMPLE
+        $problems = @(Test-DacKqlQuery -Query $rule['query'] -File 'detections/execution/x.yaml')
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)] [AllowNull()] [AllowEmptyString()] [object] $Query,
+
+        [Parameter(Mandatory)] [string] $File
+    )
+
+    $field = 'query'
+
+    # 1. Empty or not a string
+    if ($null -eq $Query) {
+        return (New-DacProblem -File $File -Field $field -Message 'query is empty')
+    }
+    if ($Query -isnot [string]) {
+        # Name what YAML produced in YAML terms ("query: [a, b]" is a list).
+        # if/elseif, not switch: switch would loop over a list's items.
+        $got = if ($Query -is [System.Collections.IDictionary]) { 'a mapping' }
+        elseif ($Query -is [System.Collections.IEnumerable]) { 'a list' }
+        elseif ($Query -is [bool]) { 'a boolean' }
+        elseif ($Query -is [int] -or $Query -is [long] -or $Query -is [double] -or $Query -is [decimal] -or $Query -is [System.Numerics.BigInteger]) { 'a number' }
+        else { "a $($Query.GetType().Name)" }
+        return (New-DacProblem -File $File -Field $field -Message "query must be a string, got $got")
+    }
+    if ([string]::IsNullOrWhiteSpace($Query)) {
+        return (New-DacProblem -File $File -Field $field -Message 'query is empty')
+    }
+
+    try {
+        $code = [Kusto.Language.KustoCode]::Parse($Query)
+        $diagnostics = @($code.GetSyntaxDiagnostics())
+    }
+    catch {
+        return (New-DacProblem -File $File -Field $field -Message "the KQL parser failed on this query: $($_.Exception.Message)")
+    }
+
+    # 2. Management command
+    if ($code.Kind -ne 'Query') {
+        return (New-DacProblem -File $File -Field $field -Message "query is a management command (Kind '$($code.Kind)'), not a query; a rule must run a query")
+    }
+
+    # 3. Syntax errors: earliest by position; errors without a position last.
+    $errors = @($diagnostics | Where-Object { $_.Severity -eq 'Error' })
+    if ($errors.Count -gt 0) {
+        $first = $errors | Sort-Object -Stable -Property @(
+            @{ Expression = { if ($_.Start -ge 0) { 0 } else { 1 } } }
+            @{ Expression = { $_.Start } }
+        ) | Select-Object -First 1
+
+        $where = ''
+        $line = 0
+        $column = 0
+        try {
+            if ($first.Start -ge 0 -and $code.TryGetLineAndOffset($first.Start, [ref]$line, [ref]$column)) {
+                $where = "line $line, column ${column}: "
+            }
+        }
+        catch {
+            $where = ''
+        }
+        $message = "$where$($first.Message) ($($first.Code))"
+        if ($errors.Count -gt 1) {
+            $message += ", and $($errors.Count - 1) more"
+        }
+        return (New-DacProblem -File $File -Field $field -Message $message)
+    }
+
+    # 4. Last real statement must be an expression. Each item of Statements is a
+    # SeparatedElement wrapper; the statement is its .Element. Missing (zero-width)
+    # statements, such as the empty one after a trailing ';', are skipped.
+    $last = $null
+    $statements = $code.Syntax.PSObject.Properties['Statements']
+    if ($null -ne $statements) {
+        $list = $statements.Value
+        for ($i = 0; $i -lt $list.Count; $i++) {
+            $element = $list[$i].Element
+            if ($null -ne $element -and $element.Width -gt 0) {
+                $last = $element
+            }
+        }
+    }
+    if ($null -eq $last) {
+        return (New-DacProblem -File $File -Field $field -Message 'query does not end with an expression that returns results (it contains only comments or whitespace)')
+    }
+    if ($last -isnot [Kusto.Language.Syntax.ExpressionStatement]) {
+        $typeName = $last.GetType().Name
+        $what = if ($DacKqlStatementNames.ContainsKey($typeName)) { $DacKqlStatementNames[$typeName] } else { "a $typeName" }
+        return (New-DacProblem -File $File -Field $field -Message "query does not end with an expression that returns results (its last statement is $what)")
     }
 }
