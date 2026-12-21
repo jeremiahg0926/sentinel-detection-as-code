@@ -1,0 +1,66 @@
+# yaml-language-server: $schema=../../schemas/detection-rule.schema.json
+id: 0c09763a-287e-4db6-8b55-3fa06fc78da2
+name: Local User Account Created
+description: >-
+  Detects creation of a local user account (Security Event ID 4720). Windows
+  logs this event when the local account database (SAM) changes, so it fires
+  no matter how the account was made: net user /add, New-LocalUser, direct
+  Windows API calls, or custom tooling. Because the rule matches the result
+  and not the command, renaming or swapping binaries (e.g., a renamed net.exe)
+  does not get around it. Only local accounts are matched: the new account's
+  domain must equal the computer's own short (NetBIOS) name. Domain accounts
+  created on domain controllers (T1136.002) are out of scope.
+severity: Medium
+queryFrequency: 1h 
+queryPeriod: 1h
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Persistence
+relevantTechniques:
+  - T1136
+  - T1136.001
+query: |
+  SecurityEvent
+  | where EventID == 4720
+  // Windows stores the computer's short (NetBIOS) name cut to 15 characters,
+  // so the host name is cut the same way before comparing. Local accounts
+  // have the computer as their domain;
+  // domain accounts (created on domain controllers) don't.
+  | extend ComputerNetBIOS = substring(tostring(split(Computer, ".")[0]), 0, 15)
+  | where TargetDomainName =~ ComputerNetBIOS
+  | project TimeGenerated, Computer,
+        TargetUserName, TargetDomainName, TargetSid,
+        SubjectUserName, SubjectDomainName, SubjectUserSid, SubjectLogonId
+
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: Computer
+  - entityType: Account
+    fieldMappings:
+      - identifier: Name
+        columnName: TargetUserName
+      - identifier: NTDomain
+        columnName: TargetDomainName
+      - identifier: Sid
+        columnName: TargetSid
+  - entityType: Account
+    fieldMappings:
+      - identifier: Name
+        columnName: SubjectUserName
+      - identifier: NTDomain
+        columnName: SubjectDomainName
+suppressionEnabled: false
+incidentConfiguration:
+  createIncident: true
+  groupingConfiguration:
+    enabled: true
+    reopenClosedIncident: false
+    lookbackDuration: 5h
+    matchingMethod: Selected
+    groupByEntities:
+      - Host
+version: 1.0.0
+
