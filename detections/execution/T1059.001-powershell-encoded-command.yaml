@@ -1,0 +1,77 @@
+# yaml-language-server: $schema=../../schemas/detection-rule.schema.json
+id: f5cb44bf-dd84-441c-8542-48a09fc8578f
+name: PowerShell started with an encoded command
+description: >-
+  Detects PowerShell (powershell.exe or pwsh.exe, including renamed copies)
+  started with an encoded command, using -EncodedCommand or one of its short
+  forms such as -enc or -e. Attackers encode commands to hide what a script
+  does from a quick look at the command line. Some management and deployment
+  tools also run encoded commands, so check the parent process and the decoded
+  command before escalating. Uses Sysmon process creation events (Event ID 1).
+severity: Medium
+queryFrequency: 1h
+queryPeriod: 1h
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - Execution
+relevantTechniques:
+  - T1059
+  - T1059.001
+query: |
+  Event
+  | where EventLog == "Microsoft-Windows-Sysmon/Operational"
+    and EventID == 1
+  | where EventData has_any ("powershell", "pwsh")
+  | parse-kv EventData as (Image: string, OriginalFileName: string, CommandLine: string, ParentImage: string, ParentCommandLine: string, User: string, Hashes: string, ProcessId: string) with (regex=@'<Data Name="(\w+)">([^<]*)</Data>')
+  | extend
+      AccountDomain = tostring(split(User, "\\")[0]),
+      AccountName = tostring(split(User, "\\")[-1])
+  | where
+      Image endswith @"\powershell.exe"
+      or Image endswith @"\pwsh.exe"
+      or OriginalFileName =~ "powershell.exe"
+      or OriginalFileName =~ "pwsh.dll"
+  | where CommandLine matches regex @"(?i)(?:^|\s)[-/–—](?:e|en|enc|enco|encod|encode|encoded|encodedc|encodedco|encodedcom|encodedcomm|encodedcomma|encodedcomman|encodedcommand|ec)(?:\s|:)"
+  | project
+    TimeGenerated,
+    Computer,
+    User,
+    AccountDomain,
+    AccountName,
+    Image,
+    OriginalFileName,
+    CommandLine,
+    ParentImage,
+    ParentCommandLine,
+    ProcessId,
+    Hashes
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: Computer
+  - entityType: Account
+    fieldMappings:
+      - identifier: Name
+        columnName: AccountName
+      - identifier: NTDomain
+        columnName: AccountDomain
+  - entityType: Process
+    fieldMappings:
+      - identifier: ProcessId
+        columnName: ProcessId
+      - identifier: CommandLine
+        columnName: CommandLine
+enabled: true
+version: 1.0.0
+suppressionEnabled: false
+incidentConfiguration:
+  createIncident: true
+  groupingConfiguration:
+    enabled: true
+    reopenClosedIncident: false
+    lookbackDuration: 5h
+    matchingMethod: Selected
+    groupByEntities:
+      - Host
