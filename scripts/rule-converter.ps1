@@ -37,7 +37,7 @@
 
 # Stable API pinned on purpose. 2025-09-01 has no subTechniques property (preview-only),
 # so techniques get parent IDs only; sub-techniques stay in the YAML. Changing this
-# means changing the techniques mapping too. Decision to be recorded as ADR 7 (planned).
+# means changing the techniques mapping too. Decision recorded in ADR 0011 (docs/adr/).
 $DacAlertRuleApiVersion = '2025-09-01'
 
 $DacTriggerOperatorMap = @{
