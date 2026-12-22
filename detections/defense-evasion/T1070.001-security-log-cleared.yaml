@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=../../schemas/detection-rule.schema.json
+id: d6f60c24-86d2-4bec-a557-72ace7928873
+name: Security Event Log Cleared
+description: >-
+  Detects clearing of the Windows Security event log (Security Event ID 1102).
+  The Event Log service writes this event when the log is cleared, so it fires
+  no matter which method was used: wevtutil cl, Clear-EventLog, the Event Viewer
+  UI, or direct API calls. Attackers clear logs to hide earlier activity, so
+  treat this as a sign that something else happened first and review the host's
+  activity before the clear. Only the Security log is covered; clearing other
+  logs (System event 104) is not collected yet.
+severity: High
+queryFrequency: 1h
+queryPeriod: 1h
+triggerOperator: gt
+triggerThreshold: 0
+tactics:
+  - DefenseEvasion
+relevantTechniques:
+  - T1070
+  - T1070.001
+query: |
+  SecurityEvent
+  | where EventID == 1102
+  // 1102 is written by the Event Log service, not Security-Auditing like most
+  // Security events. Checking the source confirms it's a real log-clear event.
+  | where EventSourceName =~ "Microsoft-Windows-Eventlog"
+  | project TimeGenerated, Computer, Account, Activity
+entityMappings:
+  - entityType: Host
+    fieldMappings:
+      - identifier: HostName
+        columnName: Computer
+  - entityType: Account
+    fieldMappings:
+      - identifier: FullName
+        columnName: Account
+suppressionEnabled: false
+incidentConfiguration:
+  createIncident: true
+  groupingConfiguration:
+    enabled: true
+    reopenClosedIncident: false
+    lookbackDuration: 5h
+    matchingMethod: Selected
+    groupByEntities:
+      - Host
+version: 1.0.0
