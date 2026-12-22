@@ -72,3 +72,52 @@ through a pull request.
 - Still open: how OIDC proves GitHub's identity to Azure (Sprint 3), and how
   to route Security events into the `SecurityEvent` table once Sentinel is
   on (#23).
+
+## 2026-12-22: Sprint 2
+
+**Did**
+
+- Settled the rule format: strict YAML, checked by one JSON Schema in both
+  VS Code and CI.
+- Built a converter from YAML to ARM templates. It reports every problem at
+  once and writes nothing if any rule is bad.
+- Built two more checks: repo layout, and KQL syntax using Microsoft's parser.
+- Put all of it in `validate.yml` and made it a required check. Proved it with
+  throwaway PRs: broken rules went red and couldn't be merged.
+- Wrote the first three rules: T1059.001, T1136.001 and T1070.001. None has
+  run on real data yet.
+- Wrote 13 ADRs covering Sprints 1 and 2.
+
+**Learned**
+
+- A test I've never seen fail proves nothing. I broke the code on purpose and
+  predicted which tests would go red before running them.
+- A check that silently skips something is worse than no check, because it
+  looks like a pass.
+- Correct syntax isn't correct meaning. The KQL check passed a query that
+  filtered on a column I had already removed with `project`.
+- A filter that misfires should cause noise, not silence. That's why the
+  T1136.001 rule cuts the host name to 15 characters before comparing.
+- If `queryPeriod` is shorter than `queryFrequency`, some events are never
+  looked at.
+- Suppression pauses a rule and can miss a repeat attack. Grouping keeps every
+  alert and puts them in one incident.
+- ATT&CK changes. MITRE replaced T1070.001 while Sentinel still used the old
+  tactic, so I chose one version and wrote down why.
+
+**Confused by**
+
+- JSON Schema `if`/`then`: a missing field passes the `if` unless `required`
+  is inside it.
+- My error annotations didn't show up in the PR. With no line number, GitHub
+  put them on line 0. Setting `line=1` fixed it.
+- GitHub started no run at all for one PR. An empty commit started it. I still
+  don't know why.
+
+**Open questions**
+
+- How does OIDC prove GitHub's identity to Azure? (#24)
+- Will the columns I assumed match real data: `EventLog`, `Computer`, and
+  `Account` for event 1102? (#1, #2, #3)
+- Can events that arrive late fall between two hourly runs? (#53)
+- What should happen to a deployed rule when I delete its file? (#25)
