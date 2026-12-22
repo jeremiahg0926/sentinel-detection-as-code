@@ -91,8 +91,9 @@ The defaults are applied by the converter (issue #21), not by the schema, so eve
 Templates pin the stable `Microsoft.SecurityInsights/alertRules` API version
 `2025-09-01`. That version has no `subTechniques` property (it exists only in
 preview versions), so the converter sends parent technique IDs only. Changing
-the API version means changing the techniques mapping too. This decision will
-be recorded as ADR 7 (planned).
+the API version means changing the techniques mapping too. This decision is
+recorded in
+[ADR 0011](adr/0011-use-the-stable-sentinel-api-with-parent-techniques.md).
 
 ## Rules that depend on other fields
 
@@ -205,8 +206,11 @@ it deploys a duplicate rule instead of updating the existing one.
   written.
 - Use a folded block, `description: >-`, for long text. It joins lines with
   spaces and drops the final newline.
-- Quote strings that YAML could read as another type: `yes`, `no`, `on`, `off`,
-  and values that start with special characters such as `*` or `&`.
+- Quote strings that YAML could read as another type, and values that start
+  with special characters such as `*` or `&`. With the YAML module used here
+  (`powershell-yaml`), unquoted `true` and `false` become booleans, while
+  `yes`, `no`, `on` and `off` stay strings. Quoting strings that look like
+  another type is still good practice.
 
 ## Skeleton rule
 
@@ -378,9 +382,9 @@ What it catches, one problem per rule at most, checked in this order:
 2. A management command such as `.show tables` instead of a query.
 3. Syntax errors: unbalanced brackets, an unknown operator such as `wheere`,
    a missing expression, an unclosed string.
-4. A query that doesn't end with an expression that returns results: it ends
-   with a `let` statement, or holds only comments. A trailing `;` or a trailing
-   comment is fine.
+4. A query that doesn't end with an expression: it ends with a `let`
+   statement, or holds only comments. A trailing `;` or a trailing comment is
+   fine.
 
 What it doesn't catch: it checks syntax only and knows nothing about your
 workspace, so it does not check table, column or function names, types, or
