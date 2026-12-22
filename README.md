@@ -28,9 +28,9 @@ attack testing start in Sprint 3.
 - [x] Sprint 0: Foundations (Nov 2–8, completed Oct 29)
 - [x] Sprint 1: Infrastructure as code (Nov 9–22, completed Nov 8): Bicep core + lab layers, self-configuring lab VM, one-command lab-up / lab-down
 - [x] Sprint 2: Rule format + CI validation (Nov 23–Dec 6, completed Dec 22): rule schema, YAML-to-ARM converter, layout and KQL syntax checks, `validate.yml` on every pull request
-- [ ] Sprint 3: Go live: deploy pipeline + first attack tests (Dec 14–27)
-- [ ] Sprint 4: Scale across ATT&CK (Dec 28–Jan 10)
-- [ ] Sprint 5: Polish, publish, tear down (Jan 11–24)
+- [ ] Sprint 3: Go live: deploy pipeline + first attack tests (Dec 28–Jan 3)
+- [ ] Sprint 4: Scale across ATT&CK (Jan 4–24)
+- [ ] Sprint 5: Polish, publish, tear down (Jan 25–Feb 7)
 
 ## Detection coverage
 
