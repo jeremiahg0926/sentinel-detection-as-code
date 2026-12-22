@@ -264,7 +264,7 @@ jobs:
           name: rule-templates
           path: build/rules/
           retention-days: 7
-          # No rules exist yet: the converter then writes nothing and build/rules/ is
+          # If there are no rule files, the converter writes nothing and build/rules/ is
           # never created, which is not a failure.
           if-no-files-found: ignore
 

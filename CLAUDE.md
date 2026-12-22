@@ -5,11 +5,16 @@ Standing instructions for Claude Code in this repository.
 ## Project context
 
 This is a public portfolio repo demonstrating detection-as-code for Microsoft
-Sentinel. KQL detection rules are stored as YAML, validated in CI with GitHub
-Actions, and deployed to Sentinel via OIDC federated credentials (no stored
-secrets). Azure infrastructure is defined in Bicep, and every rule is tested
-end to end by running Atomic Red Team against an Azure lab VM, with evidence
-(alert and event screenshots, sanitized sample events) attached to each PR.
+Sentinel. The goal: KQL detection rules are stored as YAML, validated in CI with
+GitHub Actions, and deployed to Sentinel via OIDC federated credentials (no
+stored secrets). Azure infrastructure is defined in Bicep, and every rule is
+tested end to end by running Atomic Red Team against an Azure lab VM, with
+evidence (alert and event screenshots, sanitized sample events) attached to each
+PR.
+
+Today: the YAML rules, CI validation and Bicep exist. Sentinel is not enabled,
+nothing is deployed to it, and no rule has been attack-tested; that work starts
+in Sprint 3.
 
 ## Ground rules
 
@@ -29,7 +34,7 @@ end to end by running Atomic Red Team against an Azure lab VM, with evidence
 ## Conventions
 
 - Rule files: `detections/<tactic>/<TechniqueID>-<short-slug>.yaml`
-  (e.g. `detections/execution/T1059.001-encoded-powershell.yaml`)
+  (e.g. `detections/execution/T1059.001-powershell-encoded-command.yaml`)
 - Branches: `detection/<TechniqueID>-<slug>`, `chore/<topic>`,
   `infra/<topic>`, `ci/<topic>`, `docs/<topic>`
 - Commits: Conventional Commits, e.g.
@@ -50,15 +55,23 @@ end to end by running Atomic Red Team against an Azure lab VM, with evidence
 
 ```text
 .
-├── .github/          PR template and issue forms (workflows arrive in Sprint 2)
-├── .vscode/          Recommended editor extensions
+├── .github/          PR template, issue forms, dependabot.yml
+│   └── workflows/    validate.yml (every PR to main); deploy.yml planned (#25)
+├── .vscode/          Recommended extensions; settings.json (rule schema)
 ├── detections/       KQL detection rules as YAML, grouped by ATT&CK tactic
 ├── docs/
-│   ├── evidence/     Per-technique alert/event screenshots from lab tests
-│   └── journal.md    Sprint-by-sprint learning log
+│   ├── adr/          Architecture decision records
+│   ├── evidence/     Per-technique alert/event screenshots (planned, Sprint 3)
+│   ├── images/       README screenshots
+│   ├── journal.md    Sprint-by-sprint learning log
+│   └── rule-format.md  Rule fields, checks and how to run them
 ├── infra/
-│   ├── core/         Bicep for long-lived resources (workspace, Sentinel, identity)
+│   ├── core/         Bicep for long-lived resources: workspace, data collection
+│   │                 rule, Sentinel (off by default); identity planned (#24)
 │   └── lab/          Bicep for the disposable attack-test VM
-├── scripts/          PowerShell 7 tooling (validation, YAML-to-ARM conversion)
-└── tests/            Sanitized sample events, one JSON file per technique
+├── schemas/          JSON Schema for the rule format
+├── scripts/          PowerShell 7 tooling: YAML-to-ARM converter, layout and KQL
+│                     checks, KQL parser install, lab up/down, Pester tests
+└── tests/            Sanitized sample events, one per technique (planned, Sprint 3)
+    └── fixtures/     Fixtures for the Pester tests, including kql/
 ```
