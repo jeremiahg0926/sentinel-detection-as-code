@@ -20,7 +20,7 @@ param dailyCapGb int = 1
 param tags object
 
 
-@description('Turns Microsoft Sentinel on for the workspace. Keep false until attack testing (starts the 31-day trial).')
+@description('Turns Microsoft Sentinel on for the workspace. The SecurityEvent stream in the data collection rule needs it.')
 param enableSentinel bool = false
 
 // ---------- Log Analytics workspace: where logs are stored ----------
@@ -59,12 +59,21 @@ resource dcr 'Microsoft.Insights/dataCollectionRules@2024-03-11' = {
           xPathQueries: [
             // Every Sysmon event (process, network, registry, LSASS access, ...)
             'Microsoft-Windows-Sysmon/Operational!*'
+            // New service installed
+            'System!*[System[(EventID=7045)]]'
+          ]
+        }
+        {
+          // Security log goes to the SecurityEvent table, which Sentinel provides
+          name: 'securityEvents'
+          streams: [
+            'Microsoft-SecurityEvent'
+          ]
+          xPathQueries: [
             // Security log: only the event IDs the backlog needs
             'Security!*[System[(EventID=4688 or EventID=4720 or EventID=4732 or EventID=4698 or EventID=1102)]]'
             // RDP logons only (logon type 10), not every 4624
             'Security!*[System[(EventID=4624)]] and *[EventData[Data[@Name=\'LogonType\']=\'10\']]'
-            // New service installed
-            'System!*[System[(EventID=7045)]]'
           ]
         }
       ]
@@ -86,8 +95,20 @@ resource dcr 'Microsoft.Insights/dataCollectionRules@2024-03-11' = {
           'coreWorkspace'
         ]
       }
+      {
+        streams: [
+          'Microsoft-SecurityEvent'
+        ]
+        destinations: [
+          'coreWorkspace'
+        ]
+      }
     ]
   }
+  // Turn Sentinel on first, so the SecurityEvent table is there for the DCR
+  dependsOn: [
+    sentinel
+  ]
 }
 
 
