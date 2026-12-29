@@ -12,9 +12,9 @@ tested end to end by running Atomic Red Team against an Azure lab VM, with
 evidence (alert and event screenshots, sanitized sample events) attached to each
 PR.
 
-Today: the YAML rules, CI validation and Bicep exist. Sentinel is not enabled,
-nothing is deployed to it, and no rule has been attack-tested; that work starts
-in Sprint 3.
+Today: the YAML rules, CI validation and Bicep exist. Sentinel is on and
+receives lab events, but no rule is deployed to it and none has been
+attack-tested; that work is part of Sprint 3.
 
 ## Ground rules
 
@@ -67,7 +67,7 @@ in Sprint 3.
 │   └── rule-format.md  Rule fields, checks and how to run them
 ├── infra/
 │   ├── core/         Bicep for long-lived resources: workspace, data collection
-│   │                 rule, Sentinel (off by default); identity planned (#24)
+│   │                 rule, Sentinel; identity planned (#24)
 │   └── lab/          Bicep for the disposable attack-test VM
 ├── schemas/          JSON Schema for the rule format
 ├── scripts/          PowerShell 7 tooling: YAML-to-ARM converter, layout and KQL
