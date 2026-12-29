@@ -4,10 +4,11 @@ KQL detection rules for Microsoft Sentinel, managed as YAML with infrastructure
 as code. The goal is to ship every rule through a CI/CD pipeline and prove it
 against real attacker behavior with Atomic Red Team, with evidence attached.
 
-Today, CI validates every rule on every pull request. Deploying to Sentinel and
-attack testing start in Sprint 3.
+Today, CI validates every rule on every pull request, and Sentinel is on and
+receiving lab events. No rule is deployed or attack-tested yet; both are part of
+Sprint 3.
 
-**Status: Sprint 3 of 5 (next). Sprint 2 completed Dec 22.**
+**Status: Sprint 3 of 5 (in progress). Sprint 2 completed Dec 22.**
 
 ## Architecture
 
@@ -17,8 +18,8 @@ attack testing start in Sprint 3.
 - `validate.yml` runs on every pull request
 - Planned (Sprint 3): `deploy.yml` deploys to Sentinel on merge via OIDC (no
   stored secrets)
-- Bicep in two layers: `core` (workspace, data collection rule, Sentinel, off by
-  default; OIDC identity planned for Sprint 3) and `lab` (disposable test VM)
+- Bicep in two layers: `core` (workspace, data collection rule, Sentinel; OIDC
+  identity planned for Sprint 3) and `lab` (disposable test VM)
 - Planned (Sprint 3): Atomic Red Team testing in the Azure lab VM
 - Planned (Sprint 3): evidence (alert, matched event, sample event) for each
   detection, attached to a PR
@@ -94,6 +95,9 @@ and are never touched by the lab scripts.
 - Azure CLI with Bicep (`az bicep upgrade`)
 - Signed in with `az login` to the subscription where `rg-dac-core` (tagged
   `project=dac`) and `rg-dac-lab` exist and `infra/core` is deployed
+- Resource providers `Microsoft.SecurityInsights` and
+  `Microsoft.OperationsManagement` registered on the subscription
+  (`az provider register --namespace <name>`), needed before deploying `infra/core`
 - Pester 5+, only to run the lab script tests
 
 **Usage**

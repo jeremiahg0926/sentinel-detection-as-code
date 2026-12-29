@@ -121,3 +121,32 @@ through a pull request.
   `Account` for event 1102? (#1, #2, #3)
 - Can events that arrive late fall between two hourly runs? (#53)
 - What should happen to a deployed rule when I delete its file? (#25)
+
+## 2026-12-29: Sprint 3, turning Sentinel on (#23)
+
+**Did**
+
+- Turned on Sentinel through Bicep and connected the workspace to the Defender
+  portal.
+- Sent Security events to `SecurityEvent` and kept Sysmon in `Event`.
+- Created a test user (4720) and cleared the Security log (1102) on the lab VM,
+  then found both events in `SecurityEvent`.
+
+**Cost notes**
+
+- The 31-day trial started 2026-12-29, so it should end around 2027-01-28. I
+  calculated that date; I could not find it in the portal.
+- The first 10 GB/day is free during the trial.
+- This test session, including a lab rebuild, ingested about 6.9 MB: 6.66 MB in
+  `Event` and 0.21 MB in `SecurityEvent`.
+
+**Learned**
+
+- The Defender portal does not accept my personal Microsoft account. I made a
+  separate admin user in my own directory for it.
+- New subscriptions may need `Microsoft.SecurityInsights` and
+  `Microsoft.OperationsManagement` registered. Mine did not have them.
+- `Computer` holds the short name (`vm-dac-lab`), and it matches
+  `TargetDomainName` for 4720.
+- For 1102, `Account` and `SubjectUserName` are empty. The name is in the
+  `EventData` XML, so the T1070.001 rule needs a fix (#3).
