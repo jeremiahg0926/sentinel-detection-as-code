@@ -1,0 +1,61 @@
+# TEMPORARY manual test for #24: can GitHub Actions sign in to Azure with OIDC, and
+# is rg-dac-core the only resource group the identity can see? It deploys nothing.
+# Remove this file in #25, when deploy.yml replaces it.
+# Setup and expected results: docs/oidc-setup.md.
+name: azure-login-test
+
+on:
+  workflow_dispatch:
+
+# Nothing by default; the job asks for the one permission it needs.
+permissions: {}
+
+jobs:
+  sign-in:
+    name: sign-in
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Puts "environment:production" in the token's subject, which Azure checks. It also
+    # gives the job the environment's secrets, and GitHub allows it from main only.
+    environment: production
+    permissions:
+      id-token: write # lets the job request an OIDC token from GitHub
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      POWERSHELL_TELEMETRY_OPTOUT: 1
+
+    steps:
+      - name: Sign in to Azure
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          # Identifiers, not credentials. They are secrets so that GitHub masks them.
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Check visible resource groups
+        # Names only: the full output contains the subscription ID.
+        run: |
+          $expected = 'rg-dac-core'
+          $errorFile = Join-Path $env:RUNNER_TEMP 'az-group-list-error.txt'
+          $names = @(az group list --query "[].name" -o tsv 2> $errorFile)
+          if ($LASTEXITCODE -ne 0) {
+              # An Azure error can contain the service principal's object ID, which is not
+              # a secret in GitHub and so is not masked. Hide every GUID before printing.
+              $guid = '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
+              Write-Host ((Get-Content -LiteralPath $errorFile -Raw) -replace $guid, '<ID>')
+              Write-Host '::error::az group list failed; see the log above.'
+              exit 1
+          }
+
+          Write-Host "Resource groups visible to this identity: $($names.Count)"
+          foreach ($name in $names) { Write-Host "  $name" }
+
+          if ($names.Count -ne 1 -or $names[0] -cne $expected) {
+              Write-Host "::error::Expected exactly one resource group, $expected; found $($names.Count)."
+              exit 1
+          }
+          Write-Host "OK: signed in, and $expected is the only visible resource group."
+          exit 0

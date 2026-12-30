@@ -150,3 +150,36 @@ through a pull request.
   `TargetDomainName` for 4720.
 - For 1102, `Account` and `SubjectUserName` are empty. The name is in the
   `EventData` XML, so the T1070.001 rule needs a fix (#3).
+
+## 2026-12-30: Sprint 3, OIDC sign-in (#24)
+
+**Did**
+
+- Created an Entra app, `gh-dac-deploy`, for GitHub Actions to sign in to Azure
+  with no stored credentials.
+- Gave it one role, Microsoft Sentinel Contributor, on `rg-dac-core` only.
+- Created the GitHub environment `production`, limited to `main`, and made Azure
+  trust that environment.
+- Wrote a manual sign-in test, the setup steps
+  ([oidc-setup.md](oidc-setup.md)) and
+  [ADR 0014](adr/0014-scope-oidc-trust-to-a-production-environment.md).
+
+**Learned**
+
+- Answered from Sprint 0, how OIDC proves GitHub's identity to Azure: GitHub
+  signs a short-lived token with a private key that only GitHub has, and Azure
+  checks the signature with GitHub's public key. Azure then checks that the
+  token's issuer, subject and audience match the trust I set up. If they do, it
+  returns a temporary access token, so there is no password to store.
+- New GitHub repos have an immutable subject format, with the owner and repo IDs
+  next to the names. Microsoft's example still shows names only. Azure accepts a
+  wrong subject when I create the credential; it only fails at sign-in.
+- GitHub does not mask variables in logs, and this repo's logs are public. So I
+  stored the three Azure IDs as environment secrets, although they are not
+  credentials.
+
+**Open questions**
+
+- Does the sign-in work? I have not tested it. The test runs after this PR
+  merges.
+- Is the role enough to deploy a rule? The first deploy will show it (#25).

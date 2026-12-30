@@ -17,9 +17,11 @@ Sprint 3.
 - Main design decisions and their trade-offs: [docs/adr/README.md](docs/adr/README.md)
 - `validate.yml` runs on every pull request
 - Planned (Sprint 3): `deploy.yml` deploys to Sentinel on merge via OIDC (no
-  stored secrets)
-- Bicep in two layers: `core` (workspace, data collection rule, Sentinel; OIDC
-  identity planned for Sprint 3) and `lab` (disposable test VM)
+  stored credentials)
+- OIDC identity for that deploy: set up by hand, not in Bicep; sign-in not tested
+  yet. See [docs/oidc-setup.md](docs/oidc-setup.md)
+- Bicep in two layers: `core` (workspace, data collection rule, Sentinel) and
+  `lab` (disposable test VM)
 - Planned (Sprint 3): Atomic Red Team testing in the Azure lab VM
 - Planned (Sprint 3): evidence (alert, matched event, sample event) for each
   detection, attached to a PR

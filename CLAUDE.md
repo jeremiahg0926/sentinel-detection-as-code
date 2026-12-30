@@ -7,14 +7,16 @@ Standing instructions for Claude Code in this repository.
 This is a public portfolio repo demonstrating detection-as-code for Microsoft
 Sentinel. The goal: KQL detection rules are stored as YAML, validated in CI with
 GitHub Actions, and deployed to Sentinel via OIDC federated credentials (no
-stored secrets). Azure infrastructure is defined in Bicep, and every rule is
+stored credentials). Azure infrastructure is defined in Bicep, except the OIDC
+identity, which is set up by hand (`docs/oidc-setup.md`). Every rule is
 tested end to end by running Atomic Red Team against an Azure lab VM, with
 evidence (alert and event screenshots, sanitized sample events) attached to each
 PR.
 
 Today: the YAML rules, CI validation and Bicep exist. Sentinel is on and
 receives lab events, but no rule is deployed to it and none has been
-attack-tested; that work is part of Sprint 3.
+attack-tested; that work is part of Sprint 3. The OIDC identity exists, but the
+sign-in has not been tested.
 
 ## Ground rules
 
@@ -56,7 +58,8 @@ attack-tested; that work is part of Sprint 3.
 ```text
 .
 ├── .github/          PR template, issue forms, dependabot.yml
-│   └── workflows/    validate.yml (every PR to main); deploy.yml planned (#25)
+│   └── workflows/    validate.yml (every PR to main); azure-login-test.yml
+│                     (temporary, manual, #24); deploy.yml planned (#25)
 ├── .vscode/          Recommended extensions; settings.json (rule schema)
 ├── detections/       KQL detection rules as YAML, grouped by ATT&CK tactic
 ├── docs/
@@ -64,10 +67,11 @@ attack-tested; that work is part of Sprint 3.
 │   ├── evidence/     Per-technique alert/event screenshots (planned, Sprint 3)
 │   ├── images/       README screenshots
 │   ├── journal.md    Sprint-by-sprint learning log
+│   ├── oidc-setup.md  GitHub-to-Azure sign-in: setup, test, removal
 │   └── rule-format.md  Rule fields, checks and how to run them
 ├── infra/
 │   ├── core/         Bicep for long-lived resources: workspace, data collection
-│   │                 rule, Sentinel; identity planned (#24)
+│   │                 rule, Sentinel
 │   └── lab/          Bicep for the disposable attack-test VM
 ├── schemas/          JSON Schema for the rule format
 ├── scripts/          PowerShell 7 tooling: YAML-to-ARM converter, layout and KQL
