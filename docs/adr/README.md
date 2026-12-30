@@ -25,6 +25,7 @@ journal. From Sprint 3, new ADRs go in the same pull request as the decision.
 | [0011](0011-use-the-stable-sentinel-api-with-parent-techniques.md) | Use the stable Sentinel API with parent techniques | Accepted | 2 | 2026-12-22 |
 | [0012](0012-map-rules-to-attack-v18-ids.md) | Map rules to ATT&CK v18 IDs | Accepted | 2 | 2026-12-22 |
 | [0013](0013-choose-the-log-table-per-rule.md) | Choose the log table per rule | Accepted | 2 | 2026-12-22 |
+| [0014](0014-scope-oidc-trust-to-a-production-environment.md) | Scope OIDC trust to a production environment | Accepted | 3 | 2026-12-30 |
 
 Date recorded is the day the ADR was written.
 
